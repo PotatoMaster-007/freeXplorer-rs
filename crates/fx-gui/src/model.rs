@@ -551,7 +551,7 @@ pub fn suggested_backup_name(disk: &DiskInfo) -> String {
     let size_text = size::format(disk.length).replace(' ', "");
     format!(
         "Xbox 360 drive {size_text} {}.img",
-        chrono::Local::now().format("%Y-%m-%d")
+        jiff::ZonedDateTime::now().strftime("%Y-%m-%d")
     )
 }
 
@@ -605,7 +605,7 @@ impl ChangesForm {
         };
         let name = format!(
             "Before applying changes {}.img",
-            chrono::Local::now().format("%Y-%m-%d %H%M%S")
+            jiff::ZonedDateTime::now().strftime("%Y-%m-%d %H%M%S")
         );
         let backup = start_folder.join(name).to_string_lossy().into_owned();
         let check = check_destination(&backup, length);
@@ -1254,12 +1254,14 @@ pub(crate) mod fixtures {
                 .set_len(*length)
                 .unwrap();
         }
-        let mut first = std::fs::OpenOptions::new()
-            .write(true)
-            .open(folder.join("Data0000"))
-            .unwrap();
-        first.seek(SeekFrom::Start(0x240)).unwrap();
-        first.write_all(&sizes[2..].iter().sum::<u64>().to_be_bytes()).unwrap();
+        {
+            let mut first = std::fs::OpenOptions::new()
+                .write(true)
+                .open(folder.join("Data0000"))
+                .unwrap();
+            first.seek(SeekFrom::Start(0x240)).unwrap();
+            first.write_all(&sizes[2..].iter().sum::<u64>().to_be_bytes()).unwrap();
+        } // Close Data0000 before UsbDataDevice opens it again (required on Windows).
         let device: Device = Arc::new(UsbDataDevice::open(&mount, true).unwrap());
         fatx::format(
             &device,

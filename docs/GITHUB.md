@@ -80,6 +80,7 @@ The fuzzing schedule is once a week (Sunday at 05:23 UTC). Scheduled workflows i
 | Workflow | When it runs | What it does |
 |---|---|---|
 | `CI` (`ci.yml`) | Push, pull request, or manual run | Linux x64: formatting, Clippy and workspace tests. Linux ARM64 and Windows x64/ARM64: compile the full workspace and test targets. macOS: check `fx_core` and `fx_platform` (not the macFUSE mount layer). |
+| `Coverage` (`coverage.yml`) | Push, pull request, or manual run | Linux x64: runs the whole workspace under `cargo llvm-cov` and writes a summary (per crate and the files with the lowest coverage) to the run page. HTML, LCOV, JSON and text reports are uploaded as a 14-day artifact. Low coverage shows code the tests don't run; it is not proof of a defect. |
 | `Scheduled fuzzing` (`fuzz.yml`) | Weekly, or manually | Runs the four fuzz targets for a bounded 60-second session each. If a run fails and a crash input exists, it uploads that input as a 14-day artifact. |
 | `Release` (`release.yml`) | Push a `v*` tag | Builds Linux, Windows, macOS Intel and macOS Apple silicon packages, calculates SHA-256 checksums and publishes a GitHub Release. Tags with a hyphen are marked as pre-releases. |
 
@@ -131,16 +132,16 @@ After creating your fork, you may change this to your fork's URL, for example `h
 
 ## 8. Publish a version and its binaries
 
-This fork uses a tag-triggered workflow. The workspace version is currently `1.0.0-rc.1`; the matching Git tag is
-`v1.0.0-rc.1`. The `v` is part of the Git tag, not the Cargo package version.
+This fork uses a tag-triggered workflow. The workspace version is currently `1.0.0-rc.2`; the matching Git tag is
+`v1.0.0-rc.2`. The `v` is part of the Git tag, not the Cargo package version.
 
 After the version changes have been merged into `main`, create and push the tag from your local clone:
 
 ```sh
 git switch main
 git pull --ff-only origin main
-git tag -a v1.0.0-rc.1 -m "freeXplorer-rs 1.0.0-rc.1"
-git push origin v1.0.0-rc.1
+git tag -a v1.0.0-rc.2 -m "freeXplorer-rs 1.0.0-rc.2"
+git push origin v1.0.0-rc.2
 ```
 
 Pushing a tag that begins with `v` starts `.github/workflows/release.yml`. It builds both programs in release mode on
@@ -159,7 +160,7 @@ Each archive includes the license, third-party notices, both README languages, d
 files. Linux also includes the desktop icon; macOS includes a basic `.app` bundle for the GUI, with an icon and `Info.plist`. A `.sha256` checksum file is uploaded alongside each archive. Both Linux architectures are built on Ubuntu 24.04 (glibc 2.39) so
 that they share a consistent baseline; Linux distributions with an older glibc may not run these binaries.
 
-A tag containing a hyphen, such as `v1.0.0-rc.1`, is automatically published as a **pre-release**. A tag such as
+A tag containing a hyphen, such as `v1.0.0-rc.2`, is automatically published as a **pre-release**. A tag such as
 `v1.0.0` is published as a regular release. The workflow checks that the version in the root `Cargo.toml` matches the
 tag before building; update the workspace version, the internal path-dependency version requirements and `Cargo.lock`
 together before creating a new tag. Tags are immutable release identifiers: use a new version for another build instead
@@ -175,3 +176,7 @@ and the platform validation limits.
 The release workflow requires GitHub Actions to be enabled on the fork and the repository's Actions settings to permit
 workflows to create releases. It uses the repository-provided `GITHUB_TOKEN` with `contents: write`; no personal access
 token or stored signing secret is required.
+
+## Updating Rust dependencies
+
+When changing dependency versions or adding/removing dependencies, run `cargo update`, review the `Cargo.lock` diff, and commit it together with the manifests. The Release workflow uses `--locked`, so it intentionally fails when the lockfile is out of sync. Then run `cargo fmt --all`, `cargo check --workspace --all-targets`, `cargo test --workspace`, and `cargo clippy --workspace --all-targets -- -D warnings`.
