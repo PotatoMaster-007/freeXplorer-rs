@@ -150,6 +150,10 @@ Shorten names longer than 42 characters instead of refusing them. A long name be
 \fB~\fR, six hex digits of a hash of the whole name and its extension, so the same name always gives the same
 result and names that only differ after the cut stay different. The long name keeps working as long as
 \fB\-\-cutname\fR is given.
+.SH OUTPUT FOR SCRIPTS
+\fBlist\fR, \fBinfo\fR, \fBfsck\fR and \fBdiff list\fR take \fB\-\-json\fR and write one JSON document to standard output, with
+sizes and offsets in bytes. Errors still go to standard error and exit statuses are the same. With
+\fBfsck \-\-fix\fR it needs \fB\-\-yes\fR, \fB\-\-no\fR or \fB\-\-auto\fR. The fields are described in docs/CLI.md.
 .SH TRY-OUT CHANGES
 With \fB\-\-diff\fR the drive is never written to, and the changes go in a file. Three commands deal with it
 afterwards.

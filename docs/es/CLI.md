@@ -352,6 +352,32 @@ Todos los comandos que abren un disco o una imagen aceptan estas (todos salvo `f
   mientras se dé `--cutname`.
 - `--allow-pc-disk`: permite escribir en un disco que el programa toma por un disco del PC. No lo hagas.
 
+## Salida para scripts (`--json`)
+
+`list`, `info`, `fsck` y `diff list` aceptan `--json`: escriben en la salida estándar un solo documento JSON, con tamaños y
+desplazamientos en bytes. Los errores del programa siguen yendo a la salida de errores y los códigos de salida no cambian
+(`fsck` sale con 1 si quedan errores, y aun así escribe el documento).
+
+| comando | campos |
+|---|---|
+| `list --json` | `elevated`, `scanned`, `disks[]`: `target`, `path`, `model`, `bus`, `removable`, `size_bytes`, `sector_size`, `physical_sector_size`, `system_disk`, `mounted_file_systems`, `kind`, `error` |
+| `info <destino> --json` | `target`, `sector_size`, `physical_sector_size`, `kind`, `visible_bytes`, `security_sector`, `volumes_found` (con `--find-volumes`), `partitions[]`: `id`, `name`, `offset`, `size_bytes`, `state`, `format`, `cluster_bytes`, `fat_bits`, `label`, `used_bytes` y `total_bytes` (con `--usage`), `error` |
+| `fsck <destino> --json` | `partition`, `result`, `errors`, `warnings`, `directories`, `files`, `file_bytes`, `used_clusters`, `issues[]`: `severity`, `message`; y `repair` |
+| `diff list <destino> --diff ARCHIVO --json` | `changes_file`, `partition`, `made_for`, `connected_differently`, `applied_blocks`, `total_blocks`, `changes[]`: `change`, `path`, `folder`, `size_bytes`; `changed_blocks`, `changed_bytes` |
+
+- `kind` es `hard_drive`, `partition_image`, `memory_unit`, `devkit`, `usb_drive` o `unknown`; en `list` es `null` si no se
+  miró dentro (`--scan` con permisos).
+- `state` es `ok`, `not_fatx`, `unformatted` o `damaged`. `result` es `clean`, `warnings` o `errors`. `change` es `added`,
+  `changed` o `removed`.
+- Con `--fix` hace falta `--yes`, `--no` o `--auto`, porque no puede pararse a preguntar. `repair` trae `fixed`, `declined`,
+  los contadores de clústeres, `proposals[]` (qué se propuso y si se aceptó) y `before` (la comprobación anterior); los
+  campos de fuera son los de después de reparar.
+- La lista `issues` puede venir recortada en un volumen muy dañado; `errors` y `warnings` cuentan todos.
+
+```bash
+freexplorer-rs fsck xbox.img content --json | jq -r '.result'
+```
+
 ## Recetas
 
 **Copiar un juego a un disco, y estar seguro de que llegó**

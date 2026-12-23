@@ -11,6 +11,7 @@ mod args;
 mod commands;
 #[cfg(test)]
 mod four_k_tests;
+mod json;
 mod sizes;
 mod target;
 #[cfg(test)]
@@ -134,8 +135,8 @@ Xbox360 folder in it). Physical disks need an administrator prompt (or sudo). Pa
 compat, sysext and sysext2 (x2, x1, se1 and se2 work too).
 
 looking around
-  list [--scan]                         show the disks connected to this computer
-  info <target> [--usage] [--find-volumes]
+  list [--scan] [--json]                show the disks connected to this computer
+  info <target> [--usage] [--find-volumes] [--json]
                                         show the partitions on a drive or image
          --find-volumes reads all of the drive and says where every XTAF or FATX volume is,
          which is for a drive that isn't recognised, a USB drive for one
@@ -154,7 +155,7 @@ looking around
          --restore puts back, where they were, the ones that are intact (with the deleted folders
          they are in), and then checks the volume. --uncertain puts back the scattered and contested
          ones too, which may hold somebody else's data. Try it first with --diff FILE.
-  fsck <target> [partition] [--fix [--auto | --yes | --no]]
+  fsck <target> [partition] [--fix [--auto | --yes | --no]] [--json]
                                         check a partition for damage
          --fix asks about each repair before it makes it: cutting a chain that goes wrong,
          correcting a size, giving a file its own copy of clusters it shares, marking entries
@@ -192,7 +193,8 @@ formatting
   new-image <file> --size 8G [--partition]     make an empty drive image to practice on
 
 try-out changes files (what --diff keeps)
-  diff list <target> --diff FILE [partition]   compare a try-out with the base drive
+  diff list <target> --diff FILE [partition] [--json]
+                         compare a try-out with the base drive
          Reads every file on both sides, which is the only way to be sure of what differs, so a
          big drive takes a while. It can be stopped, and it writes nothing.
   diff apply <target> <FILE> <backup> [--confirm \"disk 3\"] [--yes]
@@ -201,6 +203,10 @@ try-out changes files (what --diff keeps)
          interrupted, run it again with the same FILE: it checks every block and goes on from
          where it stopped. It can be stopped while the backup is made, not once writing starts.
   diff discard <FILE> [--yes]                  delete a try-out changes file
+
+--json (list, info, fsck and diff list) prints one JSON document for scripts, with sizes and offsets in
+bytes. Errors still go to standard error and exit codes are the same. With fsck --fix it needs --yes, --no
+or --auto.
 
 backups (a backup is an exact copy of the whole drive, every partition included)
   backup <target> <file> [--no-verify] [--no-sparse] [--tolerate-read-errors [--max-unreadable SIZE]]

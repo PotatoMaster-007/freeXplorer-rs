@@ -14,6 +14,7 @@ use sha2::{Digest, Sha256};
 
 use super::{ConsoleProgress, confirm};
 use crate::args::Args;
+use crate::json::Json;
 use crate::target::{Target, TargetOptions, pick};
 use crate::{CliError, Context, Outcome, say};
 
@@ -33,7 +34,7 @@ pub fn run(args: &[String], ctx: &mut Context) -> Outcome {
 
 fn list(args: &[String], ctx: &mut Context) -> Outcome {
     let a = Args::parse(args, &TargetOptions::values(&[]))?;
-    a.reject_unknown(&TargetOptions::known(&[]))?;
+    a.reject_unknown(&TargetOptions::known(&["json"]))?;
     let spec = a.require(0, "target")?;
     let options = TargetOptions::from_args(&a)?;
     let diff_path = options
@@ -54,6 +55,8 @@ fn list(args: &[String], ctx: &mut Context) -> Outcome {
     let changed_blocks = overlay.changed_count();
     let changed_bytes = overlay.changed_bytes();
     let drive_lines = drive_lines(&overlay, &state);
+    let made_for = overlay.made_for().map(|d| d.to_string());
+    let connected_differently = overlay.connected_differently();
     let overlay_full: Device = std::sync::Arc::new(overlay);
     let (base_device, overlay_device) = device_views(base_full, overlay_full, &options, &mut target.description)?;
     target.device = base_device;
@@ -72,20 +75,67 @@ fn list(args: &[String], ctx: &mut Context) -> Outcome {
     let mut changes = Vec::new();
     for (key, current) in &new {
         match old.get(key) {
-            None => changes.push(("+", current.info.path.clone(), current.info.is_directory)),
+            None => changes.push((
+                "+",
+                current.info.path.clone(),
+                current.info.is_directory,
+                current.info.size,
+            )),
             Some(previous) => {
                 if snapshots_differ(previous, current) {
-                    changes.push(("~", current.info.path.clone(), current.info.is_directory));
+                    changes.push((
+                        "~",
+                        current.info.path.clone(),
+                        current.info.is_directory,
+                        current.info.size,
+                    ));
                 }
             }
         }
     }
     for (key, previous) in &old {
         if !new.contains_key(key) {
-            changes.push(("-", previous.info.path.clone(), previous.info.is_directory));
+            changes.push((
+                "-",
+                previous.info.path.clone(),
+                previous.info.is_directory,
+                previous.info.size,
+            ));
         }
     }
     changes.sort_by_key(|a| a.1.to_lowercase());
+
+    if a.has("json") {
+        let listed = changes.iter().map(|(mark, path, is_dir, bytes)| {
+            let change = match *mark {
+                "+" => "added",
+                "~" => "changed",
+                _ => "removed",
+            };
+            Json::Object(vec![
+                ("change", change.into()),
+                ("path", path.as_str().into()),
+                ("folder", (*is_dir).into()),
+                ("size_bytes", (*bytes).into()),
+            ])
+        });
+        let json = Json::Object(vec![
+            ("changes_file", diff_path.display().to_string().into()),
+            (
+                "partition",
+                Json::Object(vec![("id", partition.id().into()), ("name", partition.name().into())]),
+            ),
+            ("made_for", made_for.into()),
+            ("connected_differently", connected_differently.into()),
+            ("applied_blocks", (state.applied as u64).into()),
+            ("total_blocks", (state.total as u64).into()),
+            ("changes", Json::Array(listed.collect())),
+            ("changed_blocks", (changed_blocks as u64).into()),
+            ("changed_bytes", changed_bytes.into()),
+        ]);
+        say!(ctx, "{}", json.pretty());
+        return Ok(0);
+    }
 
     say!(ctx, "Changes in {} for {}:", diff_path.display(), partition.name());
     for line in &drive_lines {
@@ -94,7 +144,7 @@ fn list(args: &[String], ctx: &mut Context) -> Outcome {
     if changes.is_empty() {
         say!(ctx, "  No file or folder changes found.");
     } else {
-        for (mark, path, is_dir) in &changes {
+        for (mark, path, is_dir, _) in &changes {
             say!(ctx, "  {mark} {}{}", path, if *is_dir { "\\" } else { "" });
         }
         say!(ctx, "{} changed entries.", changes.len());

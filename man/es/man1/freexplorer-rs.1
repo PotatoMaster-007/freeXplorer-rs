@@ -148,6 +148,10 @@ Acorta los nombres de más de 42 caracteres en vez de rechazarlos. Un nombre lar
 dígitos hexadecimales de un hash del nombre completo y su extensión, así que el mismo nombre da siempre el mismo resultado y los
 nombres que solo difieren después del corte siguen siendo distintos. El nombre largo sigue funcionando mientras se dé
 \fB\-\-cutname\fR.
+.SH SALIDA PARA SCRIPTS
+\fBlist\fR, \fBinfo\fR, \fBfsck\fR y \fBdiff list\fR aceptan \fB\-\-json\fR y escriben en la salida estándar un solo documento JSON,
+con tamaños y desplazamientos en bytes. Los errores siguen yendo a la salida de errores y los estados de salida no cambian.
+Con \fBfsck \-\-fix\fR hace falta \fB\-\-yes\fR, \fB\-\-no\fR o \fB\-\-auto\fR. Los campos se describen en docs/es/CLI.md.
 .SH CAMBIOS DE PRUEBA
 Con \fB\-\-diff\fR nunca se escribe en el disco, y los cambios van a un archivo. Tres órdenes se ocupan de él después.
 .TP

@@ -24,7 +24,7 @@ las tres y contra la página de FATX de la wiki de free60.
   algo que haya visto funcionar.
 - **Original:** leí su código fuente completo, lo compilé y ejecuté sus 225 pruebas (todas pasan) en Linux x86_64 con Rust
   1.100.1. Lo que marco ❌ en su columna lo comprobé en el código: no existe el comando, la opción ni el módulo.
-- **Esta versión:** compilada con `--locked`; `cargo fmt --check` y `cargo clippy -D warnings` no dan avisos; sus 542
+- **Esta versión:** compilada con `--locked`; `cargo fmt --check` y `cargo clippy -D warnings` no dan avisos; sus 548
   pruebas pasan. Todo lo que pongo ✅ se comprobó con pruebas automáticas o leyendo el código. **Nada se probó con un
   disco real en esta revisión**; lo que el autor afirma haber probado en hardware (README) lo cito como suyo.
 - **free60:** la página [FATX](https://free60.org/System-Software/Systems/FATX) de la wiki. Es una wiki de la comunidad,
@@ -180,13 +180,14 @@ las tres y contra la página de FATX de la wiki de free60.
 | Se niega a escribir en el disco del sistema o con volúmenes montados | ❔ | ✅ (`--allow-pc-disk` lo salta) | ✅ igual |
 | Hay que escribir el nombre del disco para borrar | ❔ (pregunta antes; `-y`, `-n` y `-a` responden por ti) | ✅ | ✅ |
 | Se niega a escribir en un volumen con errores estructurales | ❔ | ❌ | ✅ (copiar datos fuera sigue permitido) |
+| Salida para scripts (JSON) | ❔ (los manuales no la mencionan) | ❌ | ✅ `--json` en `list`, `info`, `fsck` y `diff list` |
 | Códigos de salida | suma de condiciones (0, 8, 16, y los de FUSE) | 0, 1, 2 y 130 | 0, 1, 2 y 130 |
 
 ### Calidad del código y de las pruebas
 
 | | FATX | Original | Esta versión |
 |---|---|---|---|
-| Pruebas | ✅ 581 casos (googletest, 9 archivos en `tests/`) y guiones de integración | ✅ 225 (núcleo 158, CLI 27, plataforma 22, ventana 14, montaje 4) | ✅ 542 (núcleo 336, CLI 98, montaje 31, plataforma 30, ventana 47) |
+| Pruebas | ✅ 581 casos (googletest, 9 archivos en `tests/`) y guiones de integración | ✅ 225 (núcleo 158, CLI 27, plataforma 22, ventana 14, montaje 4) | ✅ 548 (núcleo 336, CLI 104, montaje 31, plataforma 30, ventana 47) |
 | Análisis de memoria y concurrencia | ✅ cobertura, código muerto, sanitizadores, memcheck, helgrind, drd | n.a. (Rust) | n.a. (Rust) |
 | Código `unsafe` | n.a. (C++) | 25 bloques, también en Linux y macOS; sin `forbid`/`deny(unsafe_code)` | 10 bloques, todos solo de Windows y aislados; el resto de los crates lo prohíbe el compilador (`forbid`/`deny(unsafe_code)`) |
 | Fuzzing | ❔ | ❌ | ✅ `cargo-fuzz`: escáner, volumen (con reparación), lector de cambios y de preferencias; encontró y corrigió un bucle real |
@@ -257,7 +258,6 @@ Comprobado en el código del original y en los manuales y el código de FATX. En
 
 | punto | estado |
 |---|---|
-| Salida `--json` para scripts | pendiente |
 | `diff undo` (deshacer lo aplicado copiando de vuelta solo lo cambiado) | pendiente |
 | API tipada en el núcleo (revisar, aplicar, descartar), para no leer el texto de la CLI | pendiente |
 | Ayudante con privilegios (polkit/`pkexec`) para la ventana | pendiente (el grupo y la regla `udev` cubren la necesidad) |
@@ -318,7 +318,7 @@ esfuerzo; ninguna se ha empezado.
 | propuesta | para qué serviría | esfuerzo y riesgo |
 |---|---|---|
 | **Redimensionar y clonar a un disco mayor** (el `resize.fatx` del `TODO` de FATX, pensado como "pasar mi disco a uno más grande") | el uso más pedido de los discos de consola: cambiar a uno más grande sin perder nada | alto; es lo más delicado, hay que mover la FAT y los clústeres. Se apoyaría en el modo de prueba y en la copia verificada |
-| **Salida legible por máquinas y una API estable** (`--json` y un módulo tipado) | automatizar, y que la ventana deje de leer el texto de la línea de comandos | medio; es ya un punto de la lista |
+| **Una API estable en el núcleo** (módulo tipado para revisar, aplicar y descartar) | que la ventana deje de leer el texto de la línea de comandos | medio; es ya un punto de la lista |
 | **Mostrar los borrados en el montaje**, como `fusefatx -r` | ver y recuperar desde cualquier explorador | medio |
 | **Orden de escritura seguro** (barreras entre datos, FAT y entradas) y **registro de operaciones** | que un corte de luz deje clústeres huérfanos y no carpetas dañadas; poder saber qué se hizo | alto; toca el núcleo de escritura |
 | **Escáner de entradas perdidas** (el punto del `TODO` de FATX) | recuperar nombres y estructura cuando una carpeta se perdió, sin depender de que el árbol esté sano | medio-alto |

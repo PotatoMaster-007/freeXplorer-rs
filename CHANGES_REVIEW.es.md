@@ -17,7 +17,7 @@ Esta copia incorpora correcciones y mejoras al código fuente. No significa que 
 | 2. Uso sin root: documentación, regla udev, `.desktop` e icono | hecho |
 | 3. Pruebas con sectores de 4096 (`.fxdiff`, respaldo, restauración, `put`, `get`) | hecho, también a través de los comandos reales de la CLI (con un gancho que solo existe en las pruebas) |
 | 4. Tamaño de sector fuera de la identidad del `.fxdiff` | hecho, los archivos antiguos se siguen abriendo |
-| 5. Salida `--json` | pendiente |
+| 5. Salida `--json` | hecho en `list`, `info`, `fsck` y `diff list` |
 | 6. `diff undo` | pendiente |
 | 7. Fuzzing con `cargo-fuzz` | hecho (cuatro objetivos), con un fallo real corregido |
 | Reducir la superficie `unsafe` de Windows | hecho: Win32 de alto nivel, Registro, carga de DLL y UAC usan envoltorios seguros; quedan 10 expresiones FFI `unsafe` explícitas en tres áreas específicas de Windows |

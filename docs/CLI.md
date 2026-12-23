@@ -350,6 +350,32 @@ Every command that opens a drive or an image takes these (everything except `for
   names that only differ after the cut stay different. The long name keeps working as long as `--cutname` is given.
 - `--allow-pc-disk`: allow writing to a disk the program takes for a PC disk. Don't.
 
+## Output for scripts (`--json`)
+
+`list`, `info`, `fsck` and `diff list` take `--json`: they write one JSON document to standard output, with sizes and offsets
+in bytes. The program's errors still go to standard error and exit codes don't change (`fsck` exits with 1 if errors are
+left, and still writes the document).
+
+| command | fields |
+|---|---|
+| `list --json` | `elevated`, `scanned`, `disks[]`: `target`, `path`, `model`, `bus`, `removable`, `size_bytes`, `sector_size`, `physical_sector_size`, `system_disk`, `mounted_file_systems`, `kind`, `error` |
+| `info <target> --json` | `target`, `sector_size`, `physical_sector_size`, `kind`, `visible_bytes`, `security_sector`, `volumes_found` (with `--find-volumes`), `partitions[]`: `id`, `name`, `offset`, `size_bytes`, `state`, `format`, `cluster_bytes`, `fat_bits`, `label`, `used_bytes` and `total_bytes` (with `--usage`), `error` |
+| `fsck <target> --json` | `partition`, `result`, `errors`, `warnings`, `directories`, `files`, `file_bytes`, `used_clusters`, `issues[]`: `severity`, `message`; and `repair` |
+| `diff list <target> --diff FILE --json` | `changes_file`, `partition`, `made_for`, `connected_differently`, `applied_blocks`, `total_blocks`, `changes[]`: `change`, `path`, `folder`, `size_bytes`; `changed_blocks`, `changed_bytes` |
+
+- `kind` is `hard_drive`, `partition_image`, `memory_unit`, `devkit`, `usb_drive` or `unknown`; in `list` it is `null` when
+  the disk wasn't looked into (`--scan` with the rights to do it).
+- `state` is `ok`, `not_fatx`, `unformatted` or `damaged`. `result` is `clean`, `warnings` or `errors`. `change` is `added`,
+  `changed` or `removed`.
+- With `--fix` it needs `--yes`, `--no` or `--auto`, since it can't stop to ask. `repair` has `fixed`, `declined`, the
+  cluster counts, `proposals[]` (what was proposed and whether it was accepted) and `before` (the earlier check); the
+  fields outside it are the ones after the repair.
+- The `issues` list can be cut short on a very damaged volume; `errors` and `warnings` count all of them.
+
+```bash
+freexplorer-rs fsck xbox.img content --json | jq -r '.result'
+```
+
 ## Recipes
 
 **Copy a game onto a drive, and be sure it arrived**

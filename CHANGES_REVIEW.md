@@ -15,7 +15,7 @@ This fork's next release candidate is **1.0.0-rc.2**. The previously published `
 | 2. Running without root: documentation, udev rule, `.desktop` file and icon | done |
 | 3. Tests with 4096-byte sectors (`.fxdiff`, backup, restore, `put`, `get`) | done, including real CLI commands through a test-only hook |
 | 4. Remove sector size from `.fxdiff` identity | done; older files still open |
-| 5. `--json` output | pending |
+| 5. `--json` output | done for `list`, `info`, `fsck` and `diff list` |
 | 6. `diff undo` | pending |
 | 7. `cargo-fuzz` fuzzing | done (four targets); one real bug was found and fixed |
 | Reduce Windows `unsafe` surface | done: high-level Win32, Registry, DLL-loading and UAC operations use safe wrappers; 10 explicit FFI `unsafe` expressions remain in three Windows-specific areas |

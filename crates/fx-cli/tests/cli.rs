@@ -1960,3 +1960,97 @@ fn recover_restore_refuses_options_that_dont_go_together() {
         assert_eq!(r.code, 2, "{args:?} {}{}", r.out, r.err);
     }
 }
+
+/// A file of this computer to put on a volume.
+fn local(dir: &TempDir, name: &str, data: &[u8]) -> PathBuf {
+    let path = dir.path().join(name);
+    fs::write(&path, data).unwrap();
+    path
+}
+
+#[test]
+fn info_json_says_what_the_drive_is_and_what_is_on_each_partition() {
+    let dir = TempDir::new().unwrap();
+    let image = volume_image(&dir, "v.img");
+    let r = exec(&["info", s(&image), "--usage", "--json"]);
+    assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+    assert!(r.out.starts_with("{\n") && r.out.ends_with("}\n"), "{}", r.out);
+    for expected in [
+        "\"kind\": \"partition_image\"",
+        "\"state\": \"ok\"",
+        "\"format\": \"XTAF\"",
+        "\"offset\": 0",
+        "\"used_bytes\": ",
+        "\"volumes_found\": null",
+    ] {
+        assert!(r.out.contains(expected), "{expected} in {}", r.out);
+    }
+}
+
+#[test]
+fn fsck_json_has_the_findings_the_counts_and_what_a_repair_did() {
+    let dir = TempDir::new().unwrap();
+    let image = volume_image(&dir, "v.img");
+    let file = local(&dir, "a.bin", &[7; 100_000]);
+    assert_eq!(exec(&["put", s(&image), s(&file), "\\"]).code, 0);
+    let r = exec(&["fsck", s(&image), "--json"]);
+    assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+    assert!(r.out.contains("\"result\": \"clean\""), "{}", r.out);
+    assert!(r.out.contains("\"repair\": null"), "{}", r.out);
+
+    // the entry says the file is longer than the clusters it has
+    let mut bytes = fs::read(&image).unwrap();
+    let at = bytes.windows(5).position(|w| w == b"a.bin").unwrap() - 2;
+    bytes[at + 0x30..at + 0x34].copy_from_slice(&900_000u32.to_be_bytes());
+    fs::write(&image, bytes).unwrap();
+
+    let r = exec(&["fsck", s(&image), "--json"]);
+    assert_eq!(r.code, 1, "{}{}", r.out, r.err);
+    assert!(r.out.contains("\"result\": \"errors\""), "{}", r.out);
+    assert!(r.out.contains("\"severity\": \"error\""), "{}", r.out);
+    assert!(r.out.contains("\\\\a.bin"), "{}", r.out);
+
+    let r = exec(&["fsck", s(&image), "--fix", "--auto", "--json"]);
+    assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+    assert!(
+        r.out.starts_with("{\n"),
+        "nothing may come before the document: {}",
+        r.out
+    );
+    assert!(r.out.contains("\"fixed\": 1"), "{}", r.out);
+    assert!(r.out.contains("\"accepted\": true"), "{}", r.out);
+}
+
+#[test]
+fn diff_list_json_lists_what_was_added_changed_and_removed() {
+    let dir = TempDir::new().unwrap();
+    let image = volume_image(&dir, "v.img");
+    let old = local(&dir, "old.bin", b"old");
+    let new = local(&dir, "new.bin", b"newer");
+    assert_eq!(exec(&["put", s(&image), s(&old), "\\"]).code, 0);
+    let diff = dir.path().join("t.fxdiff");
+    assert_eq!(exec(&["put", s(&image), s(&new), "\\", "--diff", s(&diff)]).code, 0);
+    assert_eq!(exec(&["rm", s(&image), "\\old.bin", "--diff", s(&diff)]).code, 0);
+
+    let r = exec(&["diff", "list", s(&image), "--diff", s(&diff), "--json"]);
+    assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+    assert!(r.out.starts_with("{\n"), "{}", r.out);
+    for expected in [
+        "\"change\": \"added\"",
+        "\"path\": \"\\\\new.bin\"",
+        "\"change\": \"removed\"",
+        "\"path\": \"\\\\old.bin\"",
+        "\"size_bytes\": 5",
+    ] {
+        assert!(r.out.contains(expected), "{expected} in {}", r.out);
+    }
+}
+
+#[test]
+fn json_and_questions_dont_go_together() {
+    let dir = TempDir::new().unwrap();
+    let image = volume_image(&dir, "v.img");
+    let r = exec(&["fsck", s(&image), "--fix", "--json"]);
+    assert_eq!(r.code, 2, "{}{}", r.out, r.err);
+    assert!(r.out.is_empty(), "{}", r.out);
+}
