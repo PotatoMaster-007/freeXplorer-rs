@@ -25,7 +25,7 @@ page of the free60 wiki.
   run it** (it needs C++26, FUSE 3 and Boost), so its column is what its manuals and code show, not something I saw work.
 - **Original:** I read its complete source code, built it and ran its 225 tests (all pass) on Linux x86_64 with Rust
   1.100.1. Every ❌ in its column was checked in the code: the command, option or module does not exist.
-- **This version:** built with `--locked`; `cargo fmt --check` and `cargo clippy -D warnings` give no warnings; its 528
+- **This version:** built with `--locked`; `cargo fmt --check` and `cargo clippy -D warnings` give no warnings; its 542
   tests pass. Every ✅ is backed by automated tests or by reading the code. **No physical drive was tested in this
   review**; statements about hardware testing (README) are quoted as the author's own.
 - **free60:** the [FATX](https://free60.org/System-Software/Systems/FATX) page of the wiki. It is a community wiki, not
@@ -157,9 +157,10 @@ page of the free60 wiki.
 | How it guesses the clusters | ✅ from the first one, the free ones until the size is reached; the date decides (`--nodate` turns it off) | — | ✅ the same, and files are compared with each other without taking clusters from either |
 | Says how sure it is of each one | ❔ (the manual doesn't mention levels) | — | ✅ `intact`, `scattered`, `contested`, `lost` |
 | Recover to a folder on the PC | ✅ `--local` (doesn't write to the drive) | — | ✅ `--extract`, with a report of what each file is worth |
-| **Restore in place inside the volume** | ✅ (default in `unrm`) | — | ❌ (pending) |
+| **Restore in place inside the volume** | ✅ (default in `unrm`) | — | ✅ `--restore` (intact only; `--uncertain` for the rest) |
 | Include loose cluster chains | ✅ (`--nolost` turns it off) | — | ✅ (`--no-leaked-chains` turns it off) |
-| Never writes to the drive | only with `-l` or `-t` | — | ✅ always |
+| Doesn't write while searching and extracting | only with `-l` or `-t` | — | ✅ (only `--restore` or *Put back* write) |
+| Recovery from a window | ❌ (has no window) | ❌ | ✅ *Recover...*: tick, filter, copy or put back |
 | Loops on folders that point at themselves | ❔ | — | ✅ fixed (it used to) |
 
 ### Trying changes before writing them
@@ -186,7 +187,7 @@ page of the free60 wiki.
 
 | | FATX | Original | This version |
 |---|---|---|---|
-| Tests | ✅ 581 cases (googletest, 9 files in `tests/`) and integration scripts | ✅ 225 (core 158, CLI 27, platform 22, GUI 14, mount 4) | ✅ 528 (core 324, CLI 97, mount 31, platform 30, GUI 46) |
+| Tests | ✅ 581 cases (googletest, 9 files in `tests/`) and integration scripts | ✅ 225 (core 158, CLI 27, platform 22, GUI 14, mount 4) | ✅ 542 (core 336, CLI 98, mount 31, platform 30, GUI 47) |
 | Memory and concurrency analysis | ✅ coverage, dead code, sanitizers, memcheck, helgrind, drd | n.a. (Rust) | n.a. (Rust) |
 | `unsafe` code | n.a. (C++) | 25 blocks, also on Linux and macOS; no `forbid`/`deny(unsafe_code)` | 10 blocks, all Windows-only and isolated; the compiler forbids it in the rest of the crates (`forbid`/`deny(unsafe_code)`) |
 | Fuzzing | ❔ | ❌ | ✅ `cargo-fuzz`: scanner, volume (with repair), changes-file reader and settings reader; found and fixed a real loop |
@@ -200,17 +201,15 @@ page of the free60 wiki.
 Honest gaps, so nobody assumes this version covers everything:
 
 1. **See deleted files inside the mount** (`fusefatx -r`): deleted files appear in a folder, read-only, and are copied with
-   the file explorer. Here `recover` lists and extracts them, but the mount doesn't show them.
-2. **Restore a deleted file in place**, inside the volume (`unrm.fatx` without `--local`). Here they are only extracted to
-   the PC.
-3. **Choose on the command line how recovery works** (`--nodate`: don't prefer by date; `--nofat`: don't recover lost
+   the file explorer. Here `recover` and the window list and extract them, but the mount doesn't show them.
+2. **Choose on the command line how recovery works** (`--nodate`: don't prefer by date; `--nofat`: don't recover lost
    chains from the FAT; `--nolost`: don't keep lost chains). Here there is `--no-leaked-chains` but no date control.
-4. **Turn off the FAT check** in `fsck` (`-f`), useful when the FAT is what is damaged and you want to see the rest.
-5. **Answer `no` to everything at once** (`-n`) when formatting: here there are `--yes` and the typed confirmation, but no
+3. **Turn off the FAT check** in `fsck` (`-f`), useful when the FAT is what is damaged and you want to see the rest.
+4. **Answer `no` to everything at once** (`-n`) when formatting: here there are `--yes` and the typed confirmation, but no
    `-n`.
-6. **A summed exit code** (8 operational, 16 usage), which lets a script tell causes apart.
-7. **Single thread (`-s`) and FUSE debugging (`-d`)** when mounting.
-8. **Memory-quality review** (valgrind, helgrind, drd, sanitizers). In Rust most of it doesn't apply: this version has 10
+5. **A summed exit code** (8 operational, 16 usage), which lets a script tell causes apart.
+6. **Single thread (`-s`) and FUSE debugging (`-d`)** when mounting.
+7. **Memory-quality review** (valgrind, helgrind, drd, sanitizers). In Rust most of it doesn't apply: this version has 10
    `unsafe` blocks, all Windows-only and in isolated modules that haven't gone through sanitizers.
 
 ## 4. What this version adds
@@ -226,6 +225,8 @@ Checked in the original's code and in FATX's manuals and code. In parentheses, w
   doesn't say what; the original's `fsck --fix` only frees orphaned clusters).
 - **Recovering deleted files with confidence levels** and a per-file report, never writing to the drive (FATX recovers,
   without levels; the original doesn't recover).
+- **Recovering from a window**, restoring only what you tick, rehearsed first in try-out mode if you like (neither of the
+  other two).
 - **Backups that tolerate a failing drive**, marked incomplete, and a restore that refuses to clone an incomplete copy
   unless you accept it (neither of the other two).
 - **`get` that tolerates unreadable sectors**, asking for each sector once (neither of the other two).
@@ -259,7 +260,6 @@ Checked in the original's code and in FATX's manuals and code. In parentheses, w
 
 | item | status |
 |---|---|
-| Restore deleted files in place, and a recovery dialog in the window | pending |
 | `--json` output for scripts | pending |
 | `diff undo` (undo what was applied by copying back only what changed) | pending |
 | A typed API in the core (review, apply, discard), so nothing has to read the CLI's text | pending |
@@ -267,7 +267,7 @@ Checked in the original's code and in FATX's manuals and code. In parentheses, w
 | A fast `diff list` (skip files that don't touch changed blocks) | pending (today it reads everything) |
 | `ddrescue`-style recovery: a map to resume, retries, reverse reading, more passes | partial (two passes, report, cap) |
 | Volume write ordering with barriers, and 4096-byte blocks | pending |
-| A built-in explorer in the window, and `fsck --fix`, `recover`, `get`, `put` in the window | pending |
+| A built-in explorer in the window, and `fsck --fix`, `get`, `put` in the window | pending |
 
 ### The original: what it has and what it doesn't
 
@@ -321,7 +321,7 @@ effort; none has been started.
 |---|---|---|
 | **Resize and clone to a bigger drive** (the `resize.fatx` of FATX's `TODO`, seen as "move my drive to a bigger one") | the most requested use of console drives: switching to a bigger one without losing anything | high; the most delicate, the FAT and the clusters have to move. It would lean on the trial mode and the verified copy |
 | **Machine-readable output and a stable API** (`--json` and a typed module) | automating, and the window no longer reading the command line's text | medium; it is already on the list |
-| **Show deleted files in the mount**, like `fusefatx -r`, and **restore in place** | see and recover from any file explorer, and recover without going through the PC | medium; restoring in place is the risky part |
+| **Show deleted files in the mount**, like `fusefatx -r` | see and recover from any file explorer | medium |
 | **Safe write ordering** (barriers between data, FAT and entries) and an **operations log** | a power cut leaves orphaned clusters, not damaged folders; being able to tell what was done | high; touches the write core |
 | **Lost-entry scanner** (the item from FATX's `TODO`) | recover names and structure when a folder was lost, without depending on a healthy tree | medium-high |
 | **Compare two drives or images** and **sync only what changed** | check that a copy is identical, or update one drive from another without copying everything | medium |
@@ -343,7 +343,7 @@ effort; none has been started.
 | try a change before writing it to the real drive | this version (`--diff`, `diff list`, `diff apply`) |
 | get your data off a failing drive | this version (`backup --tolerate-read-errors`, `get --tolerate-read-errors`) |
 | repair a damaged volume | this version (`fsck --fix`) or FATX (`fsck.fatx`); on a real drive, copy first |
-| recover a file you deleted | this version (`recover --extract`, with confidence levels) or FATX (`unrm.fatx`, also in place); and if you need to see them in the file explorer, `fusefatx -r` |
+| recover a file you deleted | this version (`recover --extract` or `--restore`, or the window, with confidence levels) or FATX (`unrm.fatx`); and if you need to see them in the file explorer, `fusefatx -r` |
 | mount on Linux from the command line and nothing more | FATX (`fusefatx`) or this version (`mount`) |
 | a window on Windows | this version or the original |
 | format or create an image to practise on | any of the three |

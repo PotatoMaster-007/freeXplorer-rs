@@ -6,12 +6,13 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 use fx_core::copy::Cancel;
 use fx_core::xbox360::layout;
+use fx_core::xbox360::scanner::DetectedPartition;
 use fx_platform::{DiskInfo, safety};
 
 use crate::jobs::{self, Msg, Reporter};
 use crate::model::{
-    BackupForm, ChangesForm, FormatForm, FormatInfo, LabelForm, Loaded, MountChoices, MountState, PartRow, RestoreForm,
-    SourceKind, SourceRow, suggested_backup_name,
+    BackupForm, ChangesForm, FormatForm, FormatInfo, LabelForm, Loaded, MountChoices, MountState, PartRow, RecoverForm,
+    RestoreForm, SourceKind, SourceRow, suggested_backup_name,
 };
 use crate::theme::{self, Palette};
 use crate::{settings, ui};
@@ -49,6 +50,7 @@ pub enum Modal {
     MountOptions(Box<MountChoices>),
     Label(Box<LabelForm>),
     Changes(Box<ChangesForm>),
+    Recover(Box<RecoverForm>),
 }
 
 struct Running {
@@ -331,6 +333,7 @@ impl App {
             }
             Msg::OpenRestore(info) => self.modal = Some(Modal::Restore(Box::new(RestoreForm::new(info)))),
             Msg::OpenLabel(info) => self.modal = Some(Modal::Label(Box::new(LabelForm::new(info)))),
+            Msg::OpenRecover(info) => self.modal = Some(Modal::Recover(Box::new(RecoverForm::new(info)))),
             Msg::DriverInstalled { restart_needed } => {
                 self.driver_installing = false;
                 self.driver_restart = restart_needed;
@@ -816,6 +819,69 @@ impl App {
         if let Some(m) = self.selected_partition().and_then(|p| p.mount.as_ref()) {
             fx_platform::open_in_shell(&shell_path(&m.point));
         }
+    }
+
+    pub fn recover_selected(&mut self) {
+        let (Some(source), Some(part)) = (self.selected_source().cloned(), self.selected_partition().cloned()) else {
+            return;
+        };
+        if let Some(problem) = self.mount_choices.changes_problem() {
+            self.show_error(problem);
+            return;
+        }
+        // what is mounted with writing on can change while it is being looked through
+        if self.mounted_from(&source.key) {
+            self.show_error("Unmount this drive's partitions before recovering files.");
+            return;
+        }
+        let changes = self.mount_choices.changes_path();
+        let detected = part.detected.clone();
+        self.run(false, None, move |r| {
+            jobs::prepare_recover(r, source, detected, changes)
+        });
+    }
+
+    /// The source and partition a recovery window was opened on, if they are still there.
+    fn recovering(&self, form: &RecoverForm) -> Option<(SourceRow, DetectedPartition)> {
+        let source = self.sources.iter().find(|s| s.key == form.info.key)?.clone();
+        let part = source
+            .loaded
+            .as_ref()?
+            .partitions
+            .iter()
+            .find(|p| p.id() == form.info.part_id)?
+            .detected
+            .clone();
+        Some((source, part))
+    }
+
+    pub fn recover_to_folder(&mut self, form: RecoverForm, folder: PathBuf) {
+        self.modal = None;
+        let Some((source, part)) = self.recovering(&form) else {
+            return;
+        };
+        self.run(true, None, move |r| {
+            jobs::extract_deleted(r, source, part, form, folder)
+        });
+    }
+
+    pub fn recover_in_place(&mut self, form: RecoverForm) {
+        self.modal = None;
+        let Some((source, part)) = self.recovering(&form) else {
+            return;
+        };
+        if self.mounted_from(&source.key) {
+            self.show_error("Unmount this drive's partitions before putting files back.");
+            return;
+        }
+        if form.info.changes_file.is_none()
+            && let Some(disk) = &source.disk
+            && let Err(why) = safety::check_write(disk, false)
+        {
+            self.show_error(why);
+            return;
+        }
+        self.run(false, None, move |r| jobs::put_back(r, source, part, form));
     }
 
     pub fn check_selected(&mut self) {

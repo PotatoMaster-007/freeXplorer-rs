@@ -24,7 +24,7 @@ las tres y contra la página de FATX de la wiki de free60.
   algo que haya visto funcionar.
 - **Original:** leí su código fuente completo, lo compilé y ejecuté sus 225 pruebas (todas pasan) en Linux x86_64 con Rust
   1.100.1. Lo que marco ❌ en su columna lo comprobé en el código: no existe el comando, la opción ni el módulo.
-- **Esta versión:** compilada con `--locked`; `cargo fmt --check` y `cargo clippy -D warnings` no dan avisos; sus 528
+- **Esta versión:** compilada con `--locked`; `cargo fmt --check` y `cargo clippy -D warnings` no dan avisos; sus 542
   pruebas pasan. Todo lo que pongo ✅ se comprobó con pruebas automáticas o leyendo el código. **Nada se probó con un
   disco real en esta revisión**; lo que el autor afirma haber probado en hardware (README) lo cito como suyo.
 - **free60:** la página [FATX](https://free60.org/System-Software/Systems/FATX) de la wiki. Es una wiki de la comunidad,
@@ -156,9 +156,10 @@ las tres y contra la página de FATX de la wiki de free60.
 | Cómo adivina los clústeres | ✅ desde el primero, los libres hasta llegar al tamaño; la fecha manda (`--nodate` lo quita) | — | ✅ lo mismo, y un archivo y otro se comparan sin quitarle clústeres a ninguno |
 | Dice lo seguro que está de cada uno | ❔ (el manual no habla de niveles) | — | ✅ `intact`, `scattered`, `contested`, `lost` |
 | Recuperar a una carpeta del PC | ✅ `--local` (no escribe en el disco) | — | ✅ `--extract`, con un informe de lo que vale cada archivo |
-| **Restaurar en su sitio dentro del volumen** | ✅ (por defecto en `unrm`) | — | ❌ (pendiente) |
+| **Restaurar en su sitio dentro del volumen** | ✅ (por defecto en `unrm`) | — | ✅ `--restore` (solo intactos; `--uncertain` para el resto) |
 | Incluir cadenas de clústeres sueltas | ✅ (`--nolost` lo quita) | — | ✅ (`--no-leaked-chains` lo quita) |
-| No escribe nunca en el disco | solo con `-l` o `-t` | — | ✅ siempre |
+| No escribe en el disco al buscar y extraer | solo con `-l` o `-t` | — | ✅ (solo escribe `--restore` o *Put back*) |
+| Recuperación desde una ventana | ❌ (no tiene ventana) | ❌ | ✅ *Recover...*: marcar, filtrar, copiar o devolver |
 | Entra en bucle con carpetas que se apuntan a sí mismas | ❔ | — | ✅ corregido (antes sí) |
 
 ### Probar los cambios antes de escribirlos
@@ -185,7 +186,7 @@ las tres y contra la página de FATX de la wiki de free60.
 
 | | FATX | Original | Esta versión |
 |---|---|---|---|
-| Pruebas | ✅ 581 casos (googletest, 9 archivos en `tests/`) y guiones de integración | ✅ 225 (núcleo 158, CLI 27, plataforma 22, ventana 14, montaje 4) | ✅ 528 (núcleo 324, CLI 97, montaje 31, plataforma 30, ventana 46) |
+| Pruebas | ✅ 581 casos (googletest, 9 archivos en `tests/`) y guiones de integración | ✅ 225 (núcleo 158, CLI 27, plataforma 22, ventana 14, montaje 4) | ✅ 542 (núcleo 336, CLI 98, montaje 31, plataforma 30, ventana 47) |
 | Análisis de memoria y concurrencia | ✅ cobertura, código muerto, sanitizadores, memcheck, helgrind, drd | n.a. (Rust) | n.a. (Rust) |
 | Código `unsafe` | n.a. (C++) | 25 bloques, también en Linux y macOS; sin `forbid`/`deny(unsafe_code)` | 10 bloques, todos solo de Windows y aislados; el resto de los crates lo prohíbe el compilador (`forbid`/`deny(unsafe_code)`) |
 | Fuzzing | ❔ | ❌ | ✅ `cargo-fuzz`: escáner, volumen (con reparación), lector de cambios y de preferencias; encontró y corrigió un bucle real |
@@ -199,16 +200,15 @@ las tres y contra la página de FATX de la wiki de free60.
 Brechas honestas, para no dar por hecho que esta versión lo cubre todo:
 
 1. **Ver los archivos borrados dentro del montaje** (`fusefatx -r`): los borrados aparecen en una carpeta, de solo lectura,
-   y se copian con el explorador de archivos. Aquí `recover` los lista y los extrae, pero el montaje no los muestra.
-2. **Restaurar un borrado en su sitio**, dentro del volumen (`unrm.fatx` sin `--local`). Aquí solo se extraen al PC.
-3. **Elegir por línea de comandos cómo se recupera** (`--nodate`: no dar preferencia a las fechas; `--nofat`: no recuperar
+   y se copian con el explorador de archivos. Aquí `recover` y la ventana los listan y los extraen, pero el montaje no los muestra.
+2. **Elegir por línea de comandos cómo se recupera** (`--nodate`: no dar preferencia a las fechas; `--nofat`: no recuperar
    cadenas perdidas de la FAT; `--nolost`: no conservar cadenas perdidas). Aquí hay `--no-leaked-chains` pero no el control
    de fechas.
-4. **Desactivar la comprobación de la FAT** en `fsck` (`-f`), útil si la FAT es lo que está dañado y se quiere ver el resto.
-5. **Responder `no` a todo de una vez** (`-n`) en el formateo: aquí hay `--yes` y la confirmación escrita, pero no el `-n`.
-6. **Código de salida compuesto** por sumas (8 operativo, 16 uso), que permite distinguir causas en un guion.
-7. **Un solo hilo (`-s`) y depuración de FUSE (`-d`)** en el montaje.
-8. **Revisión de calidad de memoria** (valgrind, helgrind, drd, sanitizadores). En Rust casi todo no aplica: esta versión
+3. **Desactivar la comprobación de la FAT** en `fsck` (`-f`), útil si la FAT es lo que está dañado y se quiere ver el resto.
+4. **Responder `no` a todo de una vez** (`-n`) en el formateo: aquí hay `--yes` y la confirmación escrita, pero no el `-n`.
+5. **Código de salida compuesto** por sumas (8 operativo, 16 uso), que permite distinguir causas en un guion.
+6. **Un solo hilo (`-s`) y depuración de FUSE (`-d`)** en el montaje.
+7. **Revisión de calidad de memoria** (valgrind, helgrind, drd, sanitizadores). En Rust casi todo no aplica: esta versión
    tiene 10 bloques `unsafe`, todos de Windows y en módulos aislados que no han pasado por sanitizadores.
 
 ## 4. Lo que esta versión añade
@@ -224,6 +224,8 @@ Comprobado en el código del original y en los manuales y el código de FATX. En
   repara, pero su manual no dice qué; el `fsck --fix` del original solo libera clústeres huérfanos).
 - **Recuperar borrados con niveles de confianza** y un informe por archivo, sin escribir nunca en el disco (FATX recupera,
   sin niveles; el original no recupera).
+- **Recuperar desde una ventana**, y restaurar solo lo que se marque, ensayándolo antes si se quiere con el modo de prueba
+  (ninguno de los otros dos).
 - **Copias de seguridad que toleran un disco que falla**, marcadas como incompletas, y restauración que se niega a clonar
   una copia incompleta sin que se acepte (ninguno de los otros dos).
 - **`get` tolerante a sectores ilegibles**, con el sector pedido una sola vez (ninguno de los otros dos).
@@ -255,7 +257,6 @@ Comprobado en el código del original y en los manuales y el código de FATX. En
 
 | punto | estado |
 |---|---|
-| Restaurar borrados en su sitio, y diálogo de recuperación en la ventana | pendiente |
 | Salida `--json` para scripts | pendiente |
 | `diff undo` (deshacer lo aplicado copiando de vuelta solo lo cambiado) | pendiente |
 | API tipada en el núcleo (revisar, aplicar, descartar), para no leer el texto de la CLI | pendiente |
@@ -263,7 +264,7 @@ Comprobado en el código del original y en los manuales y el código de FATX. En
 | `diff list` rápido (saltar archivos que no tocan bloques cambiados) | pendiente (hoy lee todo) |
 | Recuperación estilo `ddrescue`: mapa para reanudar, reintentos, lectura inversa, más pasadas | parcial (dos pasadas, informe, tope) |
 | Orden de escritura del volumen con barreras y bloques de 4096 | pendiente |
-| Explorador integrado en la ventana, y `fsck --fix`, `recover`, `get`, `put` en la ventana | pendiente |
+| Explorador integrado en la ventana, y `fsck --fix`, `get`, `put` en la ventana | pendiente |
 
 ### El original: lo que tiene y lo que no
 
@@ -318,7 +319,7 @@ esfuerzo; ninguna se ha empezado.
 |---|---|---|
 | **Redimensionar y clonar a un disco mayor** (el `resize.fatx` del `TODO` de FATX, pensado como "pasar mi disco a uno más grande") | el uso más pedido de los discos de consola: cambiar a uno más grande sin perder nada | alto; es lo más delicado, hay que mover la FAT y los clústeres. Se apoyaría en el modo de prueba y en la copia verificada |
 | **Salida legible por máquinas y una API estable** (`--json` y un módulo tipado) | automatizar, y que la ventana deje de leer el texto de la línea de comandos | medio; es ya un punto de la lista |
-| **Mostrar los borrados en el montaje**, como `fusefatx -r`, y **restaurar en su sitio** | ver y recuperar desde cualquier explorador, y recuperar sin pasar por el PC | medio; la restauración en el sitio es la parte arriesgada |
+| **Mostrar los borrados en el montaje**, como `fusefatx -r` | ver y recuperar desde cualquier explorador | medio |
 | **Orden de escritura seguro** (barreras entre datos, FAT y entradas) y **registro de operaciones** | que un corte de luz deje clústeres huérfanos y no carpetas dañadas; poder saber qué se hizo | alto; toca el núcleo de escritura |
 | **Escáner de entradas perdidas** (el punto del `TODO` de FATX) | recuperar nombres y estructura cuando una carpeta se perdió, sin depender de que el árbol esté sano | medio-alto |
 | **Comparar dos discos o imágenes** y **sincronizar solo lo cambiado** | verificar que una copia es igual, o actualizar una unidad desde otra sin copiar todo | medio |
@@ -340,7 +341,7 @@ esfuerzo; ninguna se ha empezado.
 | probar un cambio antes de escribirlo en el disco real | esta versión (`--diff`, `diff list`, `diff apply`) |
 | sacar tus datos de un disco que falla | esta versión (`backup --tolerate-read-errors`, `get --tolerate-read-errors`) |
 | reparar un volumen dañado | esta versión (`fsck --fix`) o FATX (`fsck.fatx`); en un disco real, copia primero |
-| recuperar un archivo que borraste | esta versión (`recover --extract`, con niveles de confianza) o FATX (`unrm.fatx`, también en el sitio); y si necesitas verlos en el explorador, `fusefatx -r` |
+| recuperar un archivo que borraste | esta versión (`recover --extract` o `--restore`, o la ventana, con niveles de confianza) o FATX (`unrm.fatx`); y si necesitas verlos en el explorador, `fusefatx -r` |
 | montar en Linux solo con la línea de comandos y sin más | FATX (`fusefatx`) o esta versión (`mount`) |
 | una ventana en Windows | esta versión o el original |
 | formatear o crear una imagen para practicar | cualquiera de los tres |

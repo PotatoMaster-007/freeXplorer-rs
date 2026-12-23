@@ -6,6 +6,7 @@ pub mod backup;
 pub mod copy;
 pub mod device;
 pub mod error;
+pub mod extract;
 pub mod fatx;
 pub mod overlay;
 pub mod size;

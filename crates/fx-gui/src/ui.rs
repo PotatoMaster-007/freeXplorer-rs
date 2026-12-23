@@ -162,6 +162,13 @@ fn toolbar(app: &mut App, ui: &mut egui::Ui) {
             if ui.add_enabled(can_label, Button::new("Label...")).clicked() {
                 app.label_selected();
             }
+            if ui
+                .add_enabled(can_label, Button::new("Recover..."))
+                .on_hover_text("Look for deleted files, copy them out or put them back")
+                .clicked()
+            {
+                app.recover_selected();
+            }
         });
     });
 }

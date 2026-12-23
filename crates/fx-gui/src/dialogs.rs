@@ -1,10 +1,14 @@
 //! The windows that stop to ask something.
 
+use std::path::PathBuf;
+
 use eframe::egui::{self, Button, Color32, CornerRadius, Frame, Key, Margin, RichText, Stroke, TextEdit};
+use fx_core::fatx::Recoverability;
 
 use crate::app::{App, Modal};
 use crate::model::{
-    BackupForm, CLUSTER_CHOICES, ChangesForm, ChangesStep, FormatForm, LabelForm, MountChoices, RestoreForm,
+    BackupForm, CLUSTER_CHOICES, ChangesForm, ChangesStep, FormatForm, LabelForm, MountChoices, RecoverForm,
+    RestoreForm,
 };
 use crate::theme::Palette;
 
@@ -13,6 +17,14 @@ enum Outcome {
     Open,
     Cancel,
     Accept,
+}
+
+/// What the window for deleted files decided this frame.
+enum RecoverAction {
+    Stay,
+    Close,
+    PutBack,
+    CopyTo(PathBuf),
 }
 
 /// What the window for the changes kept in try-out mode decided this frame.
@@ -75,6 +87,18 @@ pub fn modals(app: &mut App, ctx: &egui::Context) {
             Outcome::Cancel => None,
             Outcome::Accept => {
                 app.label_accepted(&form);
+                None
+            }
+        },
+        Modal::Recover(mut form) => match recover_window(ctx, &p, &mut form) {
+            RecoverAction::Stay => Some(Modal::Recover(form)),
+            RecoverAction::Close => None,
+            RecoverAction::PutBack => {
+                app.recover_in_place(*form);
+                None
+            }
+            RecoverAction::CopyTo(folder) => {
+                app.recover_to_folder(*form, folder);
                 None
             }
         },
@@ -729,6 +753,106 @@ fn mount_folder_section(ui: &mut egui::Ui, p: &Palette, choices: &mut MountChoic
             });
         }
     }
+}
+
+fn recover_window(ctx: &egui::Context, p: &Palette, form: &mut RecoverForm) -> RecoverAction {
+    let mut action = RecoverAction::Stay;
+    dialog(ctx, p, 720.0, |ui| {
+        heading(ui, &form.heading());
+        for note in &form.info.found.notes {
+            muted(ui, p, note);
+        }
+        ui.add_space(8.0);
+
+        ui.horizontal(|ui| {
+            ui.label("Filter");
+            ui.add(TextEdit::singleline(&mut form.filter).desired_width(260.0));
+            if ui.button("Tick intact ones").clicked() {
+                form.choose_intact();
+            }
+            if ui.button("Untick all").clicked() {
+                form.choose_none();
+            }
+        });
+        ui.add_space(6.0);
+
+        let visible = form.visible();
+        let row_height = ui.spacing().interact_size.y;
+        Frame::new()
+            .fill(p.card)
+            .stroke(Stroke::new(1.0, p.border))
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(Margin::same(6))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                // only the rows on screen are drawn, a drive can have thousands of these
+                egui::ScrollArea::both()
+                    .max_height(280.0)
+                    .auto_shrink([false, true])
+                    .show_rows(ui, row_height, visible.len(), |ui, rows| {
+                        for &i in &visible[rows] {
+                            let entry = &form.info.found.entries[i];
+                            let size = if entry.is_folder {
+                                "<folder>".to_string()
+                            } else {
+                                fx_core::size::format(entry.size)
+                            };
+                            let when: String = entry.modified.to_string().replace('T', " ").chars().take(16).collect();
+                            let slash = if entry.is_folder { "\\" } else { "" };
+                            let line = format!("{:<9} {size:>9}  {when}  {}{slash}", entry.chances.name(), entry.path);
+                            let line = RichText::new(line).monospace();
+                            let line = match entry.chances {
+                                Recoverability::Intact => line,
+                                Recoverability::Lost => line.color(p.muted),
+                                _ => line.color(p.note),
+                            };
+                            let response = ui.add_enabled(
+                                RecoverForm::can_choose(entry),
+                                egui::Checkbox::new(&mut form.chosen[i], line),
+                            );
+                            if !entry.why.is_empty() {
+                                response.on_hover_text(&entry.why).on_disabled_hover_text(&entry.why);
+                            }
+                        }
+                    });
+            });
+        muted(ui, p, &format!("{} listed, {}", visible.len(), form.summary()));
+
+        ui.add_space(8.0);
+        ui.checkbox(
+            &mut form.uncertain,
+            "Allow putting back uncertain ones (scattered or contested)",
+        );
+        ui.add_space(6.0);
+        boxed(ui, p.card, p.border, &form.effect());
+        let problem = form.put_back_problem();
+        if let Some(problem) = &problem {
+            muted(ui, p, problem);
+        }
+
+        ui.add_space(14.0);
+        button_row(ui, |ui| {
+            if accent_button(ui, p, "Put back", problem.is_none()) {
+                action = RecoverAction::PutBack;
+            }
+            if ui
+                .add_enabled(form.chosen.contains(&true), Button::new("Copy to a folder..."))
+                .clicked()
+                && let Some(folder) = rfd::FileDialog::new()
+                    .set_title("Where to copy the deleted files")
+                    .pick_folder()
+            {
+                action = RecoverAction::CopyTo(folder);
+            }
+            if ui.button("Close").clicked() {
+                action = RecoverAction::Close;
+            }
+        });
+    });
+    if matches!(action, RecoverAction::Stay) && escape(ctx) {
+        action = RecoverAction::Close;
+    }
+    action
 }
 
 /// What can be done with the changes kept in try-out mode, in steps: what to do, then the questions

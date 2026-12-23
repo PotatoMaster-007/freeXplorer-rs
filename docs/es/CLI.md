@@ -147,9 +147,9 @@ no lo acepta en un nombre.
 
 Una reparación cambia el volumen. Pruébala antes con `--diff ARCHIVO`, o haz una copia del disco.
 
-### `recover <destino> [partición] [--extract CARPETA] [--path TEXTO] [--only-intact] [--all] [--no-leaked-chains]`
+### `recover <destino> [partición] [--extract CARPETA] [--path TEXTO] [--only-intact] [--all] [--no-leaked-chains] [--restore [--uncertain] [--allow-pc-disk]]`
 
-Busca archivos y carpetas que se borraron y dice lo seguro que está de cada uno. **Nunca escribe en el disco.**
+Busca archivos y carpetas que se borraron y dice lo seguro que está de cada uno. **Solo `--restore` escribe en el disco.**
 
 Borrar algo solo cambia el primer byte de su entrada, así que su nombre, tamaño y fecha siguen ahí, pero la lista de clústeres
 en que estaba no: el sistema de archivos la libera. Entonces los clústeres se adivinan, como lo hace `fatx`: desde el primer
@@ -168,9 +168,22 @@ separado, y luego se comparan las suposiciones:
 `--extract CARPETA` copia a este ordenador lo que se puede leer, con las carpetas en que estaba, y un `recovery-report.txt` que
 dice lo que vale cada uno; un nombre que ya existe recibe otro. `--path TEXTO` se queda con lo que tenga el texto en su ruta,
 `--only-intact` deja fuera el resto, `--all` lista también lo perdido, y `--no-leaked-chains` no incorpora cadenas de clústeres
-que no son de nadie. Todavía no hay forma de devolver un archivo a su sitio. Un archivo cuya entrada se reutilizó para otro
+que no son de nadie. Un archivo cuya entrada se reutilizó para otro
 no deja nada que encontrar, y una suposición es solo una suposición: mira lo que sea disperso o disputado antes de fiarte. Un
 volumen donde una carpeta vuelve a otra de más arriba se recorre sin dar vueltas.
+
+`--restore` devuelve cada archivo a su sitio, dentro del volumen. Solo escribe las entradas de la FAT de clústeres que no son
+de nadie y la entrada de carpeta; los datos no se tocan, así que no puede dañar un archivo que esté ahí. Sí puede devolverte
+un archivo con el contenido equivocado si la suposición falló, y por eso sin `--uncertain` solo restaura los **intact**.
+`--uncertain` añade los dispersos y disputados. Los perdidos, nunca.
+
+- Si el archivo estaba en una carpeta borrada, la carpeta vuelve primero. Lo demás que había en ella sigue borrado, y se puede
+  restaurar después. De una carpeta borrada solo se conoce su primer clúster.
+- Se salta, diciendo por qué, lo que ya no puede volver: hay algo con el mismo nombre, sus clústeres vuelven a estar en uso,
+  la carpeta en la que estaba ya no existe, o el clúster de la carpeta tiene ahora otra cosa. De dos archivos que quieren los
+  mismos clústeres solo vuelve el primero.
+- Se niega a escribir en un volumen con errores. Al terminar comprueba el volumen entero.
+- Puedes ensayarlo sin tocar el disco: `recover ... --restore --diff prueba.fxdiff`, y luego `diff list` y `diff apply`.
 
 ### `label <destino> [partición] [NOMBRE | --clear]`
 

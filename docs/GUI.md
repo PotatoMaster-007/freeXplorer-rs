@@ -63,10 +63,23 @@ can't be written to from the window.
 | **Try-out changes...** | appears while try-out mode is on: review, apply or discard the changes. See below | `diff list`, `diff apply`, `diff discard` |
 | **Check** | looks for damage in the selected partition (read-only). Looks through the changes file too while try-out mode is on | `fsck` (without `--fix`) |
 | **Label...** | shows the volume label and changes it (15 characters at most; empty removes it). Needs the partition unmounted | `label` |
+| **Recover...** | looks for deleted files on the selected partition. See below. Needs the partition unmounted | `recover` |
 | **Format...** | erases partitions. See below | `format` |
 
-Repairing a damaged volume (`fsck --fix`), looking for deleted files (`recover`), and copying files with a command
+Repairing a damaged volume (`fsck --fix`) and copying files with a command
 (`get`, `put`) are command line only for now. Once a partition is mounted, copying is done in the file manager.
+
+## Recover
+
+*Recover...* lists what was deleted, with how sure it is of each (**intact**, **scattered**, **contested**, **lost**; see
+[`recover`](CLI.md)). Hover over a line to see why. The filter looks in the path, *Tick intact ones* ticks the intact ones
+that are listed, and what you ticked stays ticked when the filter changes.
+
+- **Copy to a folder...** copies what is ticked to a folder of this computer, with a report. It doesn't write to the drive.
+- **Put back** returns what is ticked to where it was on the volume. For the ones that aren't intact, turn on *Allow putting
+  back uncertain ones*. Afterwards it checks the volume and says what came back and what didn't, and why.
+
+With try-out mode on, *Put back* writes to the changes file and not to the drive.
 
 ## Mount options
 

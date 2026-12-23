@@ -65,10 +65,23 @@ archivos montados) no se pueden escribir desde la ventana.
 | **Try-out changes...** | aparece mientras el modo de prueba está activado: revisar, aplicar o descartar los cambios. Mira más abajo | `diff list`, `diff apply`, `diff discard` |
 | **Check** | busca daños en la partición seleccionada (solo lectura). También mira dentro del archivo de cambios mientras el modo de prueba está activado | `fsck` (sin `--fix`) |
 | **Label...** | muestra la etiqueta del volumen y la cambia (15 caracteres como máximo; vacía la quita). Necesita la partición desmontada | `label` |
+| **Recover...** | busca archivos borrados en la partición seleccionada. Mira más abajo. Necesita la partición desmontada | `recover` |
 | **Format...** | borra particiones. Mira más abajo | `format` |
 
-Reparar un volumen dañado (`fsck --fix`), buscar archivos borrados (`recover`) y copiar archivos con un comando (`get`,
+Reparar un volumen dañado (`fsck --fix`) y copiar archivos con un comando (`get`,
 `put`) son, por ahora, solo de la línea de comandos. Con una partición montada, se copia con el explorador de archivos.
+
+## Recover
+
+*Recover...* lista lo que se borró, con lo seguro que está de cada uno (**intact**, **scattered**, **contested**, **lost**;
+mira [`recover`](CLI.md)). Pasa el ratón por encima de una línea para ver el motivo. El filtro busca en la ruta, *Tick intact
+ones* marca los intactos que se ven y lo que marcaste sigue marcado aunque cambies el filtro.
+
+- **Copy to a folder...** copia lo marcado a una carpeta de este ordenador, con un informe. No escribe en el disco.
+- **Put back** devuelve lo marcado a su sitio en el volumen. Para los que no son intactos hay que activar *Allow putting back
+  uncertain ones*. Al terminar comprueba el volumen y dice qué volvió y qué no, y por qué.
+
+Con el modo de prueba activado, *Put back* escribe en el archivo de cambios y no en el disco.
 
 ## Mount options
 

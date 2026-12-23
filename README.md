@@ -20,7 +20,7 @@ It was written from public documentation of the file system. No code from any ot
 - **Back up and restore** a whole drive to one verified file, including a failing drive: what can't be read is saved as zeros, reported, and the backup is marked incomplete.
 - **Try changes out first.** Every write can go to a separate changes file instead of the drive, to look through, apply behind a verified backup, or throw away. The file fits the same drive through another port or adapter, with 512- or 4096-byte sectors.
 - **Check and repair** a volume (`fsck`): chains that loop or run into free clusters, wrong sizes, shared clusters, folders that can't be read, and clusters that belong to nothing, which are kept as files in `lost_found` and not thrown away. Every repair is asked about first.
-- **Find deleted files** (`recover`) and say how sure it is of each one, and copy out what can be read. It never writes to the drive.
+- **Find deleted files** (`recover`), say how sure it is of each one, copy out what can be read, or put it back where it was (`--restore`). Looking and copying out never write to the drive.
 - **Copy files off a damaged volume** with `get`, including past parts that can't be read.
 
 The window has the first six. [The command line](docs/CLI.md) has all of them.

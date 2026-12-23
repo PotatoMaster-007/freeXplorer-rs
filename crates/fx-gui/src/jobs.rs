@@ -23,8 +23,8 @@ use fx_core::xbox360::security::{self, SecuritySector};
 use fx_platform::{DiskInfo, KeepAwake, safety};
 
 use crate::model::{
-    BackupRequest, ChangesForm, FormatRequest, LabelInfo, Loaded, MountChoices, MountState, PartRow, RestoreInfo,
-    RestoreRequest, SourceKind, SourceRow, drive_summary,
+    BackupRequest, ChangesForm, FormatRequest, LabelInfo, Loaded, MountChoices, MountState, PartRow, RecoverForm,
+    RecoverInfo, RestoreInfo, RestoreRequest, SourceKind, SourceRow, drive_summary,
 };
 
 /// What a worker tells the window.
@@ -59,6 +59,7 @@ pub enum Msg {
     Reload(String),
     OpenRestore(RestoreInfo),
     OpenLabel(LabelInfo),
+    OpenRecover(RecoverInfo),
     DriverInstalled {
         restart_needed: bool,
     },
@@ -385,6 +386,147 @@ pub fn set_label(r: &Reporter, source: SourceRow, part: DetectedPartition, label
             };
             r.send(Msg::Status(words.clone()));
             r.log(words);
+        }
+        Err(err) => r.send(Msg::Error(err)),
+    }
+}
+
+// ---- deleted files ----
+
+/// Looks for what was deleted on a partition, for the window that recovers it. Only reads.
+pub fn prepare_recover(r: &Reporter, source: SourceRow, part: DetectedPartition, changes: Option<PathBuf>) {
+    r.progress(0.0, Some(format!("Looking for deleted files on {}...", part.name())));
+    let result = (|| -> Result<RecoverInfo, String> {
+        // with try-out mode on but no changes file yet, the drive is what there is to look at
+        let existing = changes.as_deref().filter(|p| p.exists());
+        let device = open_with_changes(r, &source, false, existing)?;
+        let mut volume = scanner::open_partition(&device, &part, false).map_err(describe)?;
+        let found = volume.find_deleted(fatx::FindOptions::default()).map_err(describe)?;
+        Ok(RecoverInfo {
+            key: source.key.clone(),
+            part_id: part.id().to_string(),
+            part_name: part.name().to_string(),
+            found: Arc::new(found),
+            changes_file: changes.clone(),
+            is_image_file: source.kind == SourceKind::Image,
+        })
+    })();
+    match result {
+        Ok(info) if info.found.entries.is_empty() => {
+            let mut text = format!("No deleted files were found on {}.", info.part_name);
+            for note in &info.found.notes {
+                text.push_str(&format!("\n\n{note}"));
+            }
+            r.send(Msg::Text {
+                title: "Deleted files".into(),
+                text,
+            });
+        }
+        Ok(info) => r.send(Msg::OpenRecover(info)),
+        Err(err) => r.send(Msg::Error(err)),
+    }
+}
+
+/// Copies what is ticked into a folder of this computer. The drive is only read.
+pub fn extract_deleted(r: &Reporter, source: SourceRow, part: DetectedPartition, form: RecoverForm, folder: PathBuf) {
+    r.progress(0.0, Some(format!("Copying deleted files from {}...", part.name())));
+    let _awake = KeepAwake::new("Copying deleted files");
+    let result = (|| -> Result<String, String> {
+        let existing = form.info.changes_file.as_deref().filter(|p| p.exists());
+        let device = open_with_changes(r, &source, false, existing)?;
+        let volume = scanner::open_partition(&device, &part, false).map_err(describe)?;
+        let found = &form.info.found;
+        let entries: Vec<_> = form.chosen_numbers().into_iter().map(|i| &found.entries[i]).collect();
+        let total = entries.len().max(1) as f64;
+        let mut done = 0.0;
+        let out = fx_core::extract::deleted(&volume, &found.notes, &entries, &folder, &r.cancel, |step| {
+            done += 1.0;
+            if let fx_core::extract::Step::Failed { entry, error } = &step {
+                r.log(format!("Couldn't copy {}: {error}", entry.path));
+            }
+            r.progress(done / total, None);
+        })
+        .map_err(describe)?;
+        Ok(format!(
+            "{} file(s) copied to {} ({}), {} failed.\n\nHow much each one can be trusted is listed in {}.",
+            out.files,
+            folder.display(),
+            size::format(out.bytes),
+            out.failed,
+            out.report.display()
+        ))
+    })();
+    match result {
+        Ok(text) => {
+            r.log(text.clone());
+            r.send(Msg::Text {
+                title: "Copied".into(),
+                text,
+            });
+        }
+        Err(err) => r.send(Msg::Error(err)),
+    }
+}
+
+/// Puts what is ticked back where it was, on the drive or in the changes file.
+pub fn put_back(r: &Reporter, source: SourceRow, part: DetectedPartition, form: RecoverForm) {
+    r.progress(0.0, Some(format!("Putting files back on {}...", part.name())));
+    let _awake = KeepAwake::new("Putting deleted files back");
+    let changes = form.info.changes_file.clone();
+    let result = (|| -> Result<(String, usize), String> {
+        let device = open_with_changes(r, &source, true, changes.as_deref())?;
+        let mut volume = scanner::open_partition(&device, &part, true).map_err(describe)?;
+        volume.scan_free_space(|_| {}).map_err(describe)?;
+        let options = fatx::RestoreOptions {
+            uncertain: form.uncertain,
+        };
+        // it refuses a volume that has errors, before anything is written
+        let done = volume
+            .restore_deleted(&form.info.found, &form.chosen_numbers(), options, |done, total| {
+                r.progress(done as f64 / total.max(1) as f64, None);
+            })
+            .map_err(describe)?;
+        volume.flush().map_err(describe)?;
+        let report = volume.check(false, |_| {}).map_err(describe)?;
+        drop(volume);
+        device.flush().map_err(describe)?;
+
+        let mut text = format!("{} put back, {} left as they were.\n", done.restored(), done.skipped());
+        for item in &done.items {
+            match &item.skipped {
+                None => text.push_str(&format!("\nPut back: {}", item.path)),
+                Some(why) => text.push_str(&format!("\nLeft: {} ({why})", item.path)),
+            }
+            if let Some(note) = &item.note {
+                text.push_str(&format!("\n    {note}"));
+            }
+        }
+        if report.errors() > 0 {
+            text.push_str(&format!(
+                "\n\nThe check afterwards found {} error(s). Run Check before writing anything else.",
+                report.errors()
+            ));
+        } else {
+            text.push_str("\n\nThe volume checks without errors.");
+        }
+        if let Some(path) = &changes {
+            text.push_str(&format!(
+                "\nIt was kept in {}, the drive isn't touched.",
+                path.display()
+            ));
+        }
+        Ok((text, done.restored()))
+    })();
+    match result {
+        Ok((text, restored)) => {
+            r.log(text.clone());
+            r.send(Msg::Text {
+                title: "Put back".into(),
+                text,
+            });
+            if restored > 0 {
+                r.send(Msg::Reload(source.key));
+            }
         }
         Err(err) => r.send(Msg::Error(err)),
     }

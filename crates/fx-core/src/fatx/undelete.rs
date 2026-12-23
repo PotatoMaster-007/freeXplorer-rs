@@ -7,8 +7,8 @@
 //! `fatx` does it: from the first cluster on, the clusters that are free are taken, in order,
 //! and the ones that aren't are skipped, until there are as many as the size needs.
 //!
-//! Nothing here is certain, and nothing here writes to the volume. What the guess is worth is
-//! said for each file:
+//! Nothing here is certain, and nothing here writes to the volume (putting what was found back
+//! on it is `restore.rs`). What the guess is worth is said for each file:
 //!
 //! - **Intact**: its clusters are all free and one after the other from the first one. If it was
 //!   written like that and nothing wrote over it since, it is as it was.
@@ -100,6 +100,13 @@ pub struct DeletedEntry {
     /// The clusters it is believed to have had, in order. Empty for a file with nothing in it, for
     /// a folder, and for what is lost.
     pub clusters: Vec<u32>,
+    /// The 64 bytes of the entry as they were found, for putting it back.
+    pub(super) raw: [u8; ENTRY_SIZE],
+    /// The first cluster of the folder the entry is in, which tells that folder from another one
+    /// that has been made since with the same name.
+    pub(super) parent_cluster: u32,
+    /// Which of the entries of that folder it is.
+    pub(super) slot: usize,
 }
 
 /// What was found.
@@ -119,6 +126,16 @@ struct Candidate {
     first_cluster: u32,
     modified: DateTime,
     in_deleted_folder: bool,
+    raw: [u8; ENTRY_SIZE],
+    parent_cluster: u32,
+    slot: usize,
+}
+
+/// Where an entry was found: the folder that holds it and which of its entries it is.
+#[derive(Clone, Copy)]
+struct Place {
+    parent_cluster: u32,
+    slot: usize,
 }
 
 struct Guess {
@@ -136,7 +153,21 @@ struct Solo {
     lost: Option<&'static str>,
 }
 
-fn has(set: &[u64], c: u32) -> bool {
+/// How long the name in an entry is. One that has its length is read with it, and one that was
+/// deleted has to be read to where it ends.
+pub(super) fn name_length_of(raw: &[u8]) -> usize {
+    let marked = raw[0] as usize;
+    if (1..=MAX_LENGTH).contains(&marked) {
+        marked
+    } else {
+        raw[2..2 + MAX_LENGTH]
+            .iter()
+            .position(|&b| b == 0 || b == 0xFF)
+            .unwrap_or(MAX_LENGTH)
+    }
+}
+
+pub(super) fn has(set: &[u64], c: u32) -> bool {
     set.get((c >> 6) as usize)
         .is_some_and(|word| word & (1u64 << (c & 63)) != 0)
 }
@@ -220,10 +251,10 @@ impl FatxVolume {
                 }
             }
             let mut ended = false;
-            for cluster in self.listing(dir).clusters.clone() {
+            for (n, cluster) in self.listing(dir).clusters.clone().into_iter().enumerate() {
                 self.device
                     .read_at(self.geometry.cluster_offset(cluster), &mut buffer)?;
-                for raw in buffer.as_chunks::<ENTRY_SIZE>().0.iter() {
+                for (i, raw) in buffer.as_chunks::<ENTRY_SIZE>().0.iter().enumerate() {
                     if is_end(raw) {
                         ended = true;
                         continue;
@@ -234,7 +265,11 @@ impl FatxVolume {
                     if (1..=MAX_LENGTH).contains(&(raw[0] as usize)) && !ended {
                         continue;
                     }
-                    if let Some(found) = self.candidate_from(raw, &dir_path, false) {
+                    let place = Place {
+                        parent_cluster: first,
+                        slot: n * self.entries_per_cluster + i,
+                    };
+                    if let Some(found) = self.candidate_from(raw, &dir_path, false, place) {
                         candidates.push(found);
                     }
                 }
@@ -263,11 +298,15 @@ impl FatxVolume {
                 continue;
             }
             self.device.read_at(self.geometry.cluster_offset(first), &mut buffer)?;
-            for raw in buffer.as_chunks::<ENTRY_SIZE>().0.iter() {
+            for (slot, raw) in buffer.as_chunks::<ENTRY_SIZE>().0.iter().enumerate() {
                 if is_end(raw) {
                     continue;
                 }
-                if let Some(found) = self.candidate_from(raw, &path, true) {
+                let place = Place {
+                    parent_cluster: first,
+                    slot,
+                };
+                if let Some(found) = self.candidate_from(raw, &path, true, place) {
                     candidates.push(found);
                 }
             }
@@ -325,6 +364,9 @@ impl FatxVolume {
                 chances: guess.chances,
                 why: guess.why,
                 clusters: guess.clusters,
+                raw: candidate.raw,
+                parent_cluster: candidate.parent_cluster,
+                slot: candidate.slot,
             });
         }
         if dropped > 0 {
@@ -367,17 +409,8 @@ impl FatxVolume {
     }
 
     /// An entry that is deleted and could be a real one, from the 64 bytes it is in.
-    fn candidate_from(&self, raw: &[u8], parent: &str, in_deleted_folder: bool) -> Option<Candidate> {
-        let marked = raw[0] as usize;
-        // a name that has its length is read with it, and one that was deleted has to be read to where it ends
-        let name_length = if (1..=MAX_LENGTH).contains(&marked) {
-            marked
-        } else {
-            raw[2..2 + MAX_LENGTH]
-                .iter()
-                .position(|&b| b == 0 || b == 0xFF)
-                .unwrap_or(MAX_LENGTH)
-        };
+    fn candidate_from(&self, raw: &[u8], parent: &str, in_deleted_folder: bool, place: Place) -> Option<Candidate> {
+        let name_length = name_length_of(raw);
         if name_length == 0 {
             return None;
         }
@@ -405,6 +438,9 @@ impl FatxVolume {
             first_cluster: node.first_cluster,
             modified: time::decode(node.modified, self.flavor),
             in_deleted_folder,
+            raw: raw.try_into().expect("an entry is 64 bytes"),
+            parent_cluster: place.parent_cluster,
+            slot: place.slot,
         })
     }
 

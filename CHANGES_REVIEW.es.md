@@ -12,7 +12,7 @@ Esta copia incorpora correcciones y mejoras al código fuente. No significa que 
 |---|---|
 | Recuperar borrados: núcleo de solo lectura (`undelete.rs`), con cuatro niveles de confianza | hecho |
 | Recuperar borrados: listar y extraer (`recover`, `--extract`) | hecho; la CLI lo llama `recover` y no tiene `--list` (listar es lo que hace por defecto) |
-| Recuperar borrados: restaurar en el sitio, y diálogo en la ventana | pendiente |
+| Recuperar borrados: restaurar en el sitio (`restore.rs`, `recover --restore`) y diálogo *Recover...* en la ventana | hecho; probado con imágenes, no con un disco real |
 | 1. Tamaño de sector en `list`, `info` y la ventana | hecho |
 | 2. Uso sin root: documentación, regla udev, `.desktop` e icono | hecho |
 | 3. Pruebas con sectores de 4096 (`.fxdiff`, respaldo, restauración, `put`, `get`) | hecho, también a través de los comandos reales de la CLI (con un gancho que solo existe en las pruebas) |
@@ -103,7 +103,8 @@ La documentación se rehízo para reflejar el estado actual: `README.md` es ahor
 - El `.fxdiff` sigue pidiendo el mismo tamaño exacto del disco: un adaptador que recorte el último sector incompleto presentaría otro tamaño y se rechazaría. Un `.fxdiff` creado con esta versión no lo abre la anterior (la identidad cambió), aunque esta sí abre los de la anterior.
 - `fsck --fix` y `recover` solo se probaron con imágenes, con daños simulados y con fuzzing. Sacar una carpeta del árbol pierde los nombres de lo que había dentro: está pensado para imágenes o copias, no para el único ejemplar de los datos.
 - El fuzzing del lector de `.fxdiff` apenas pasa de la cabecera, porque cada registro lleva un SHA-256 que un fuzzer no puede adivinar. El resto lo cubren las pruebas normales.
-- La ventana no repara (`fsck --fix`), no recupera borrados (`recover`) ni copia archivos con un comando (`get`, `put`): eso es solo de la línea de comandos por ahora.
+- La ventana no repara (`fsck --fix`) ni copia archivos con un comando (`get`, `put`): eso es solo de la línea de comandos por ahora.
+- **Problema conocido, sin corregir:** si en una carpeta quedaron entradas después de la marca de fin (lo deja una herramienta que retrocede el fin), `put` y `mkdir` pueden escribir en esa marca y hacer reaparecer una entrada vieja cuyos clústeres están libres, que `fsck` informa como error. `recover --restore` ya lo evita; las escrituras normales no. Reproducido con una prueba sobre una imagen.
 - La secuencia de validación para una unidad física está en `PHYSICAL_DISK_TEST_PLAN.md`.
 
 ## Revisión de seguridad y dependencias (1.0.0-rc.2)

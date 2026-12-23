@@ -145,9 +145,9 @@ in a name.
 
 A repair changes the volume. Try it with `--diff FILE` first, or back the drive up.
 
-### `recover <target> [partition] [--extract FOLDER] [--path TEXT] [--only-intact] [--all] [--no-leaked-chains]`
+### `recover <target> [partition] [--extract FOLDER] [--path TEXT] [--only-intact] [--all] [--no-leaked-chains] [--restore [--uncertain] [--allow-pc-disk]]`
 
-Looks for files and folders that were deleted and says how sure it is of each. **It never writes to the drive.**
+Looks for files and folders that were deleted and says how sure it is of each. **Only `--restore` writes to the drive.**
 
 Deleting something only changes the first byte of its entry, so its name, size and date are still there, but the
 list of clusters it was in is not: the file system frees it. So the clusters are guessed, the way `fatx` does it:
@@ -166,10 +166,22 @@ guessed on its own, and then the guesses are compared:
 `--extract FOLDER` copies what can be read to this computer, with the folders it was in, and a
 `recovery-report.txt` that says what each one is worth; a name that is taken is given another. `--path TEXT` keeps
 what has the text in its path, `--only-intact` leaves out the rest, `--all` lists what is lost too, and
-`--no-leaked-chains` doesn't take in chains of clusters that belong to nothing. There is no way yet to put a file back
-where it was. A file whose entry was used again for another file leaves nothing to find, and a guess is only a
+`--no-leaked-chains` doesn't take in chains of clusters that belong to nothing. A file whose entry was used again for another file leaves nothing to find, and a guess is only a
 guess: look at what is scattered or contested before relying on it. A volume where a folder leads back to one
 above it is looked through without going round it.
+
+`--restore` puts each file back where it was, on the volume. It only writes the FAT entries of clusters that nothing owns and
+the directory entry; data isn't touched, so it can't damage a file that is there. It can give a file back with the wrong
+contents if the guess was wrong, which is why without `--uncertain` only **intact** ones are restored. `--uncertain` adds the
+scattered and contested ones. Lost ones never.
+
+- If the file was in a deleted folder, the folder comes back first. Whatever else was in it stays deleted and can be restored
+  later. Only the first cluster of a deleted folder is known.
+- What can't come back is skipped, with the reason: something with that name is there, its clusters are in use again, the
+  folder it was in is gone, or the folder's cluster holds something else now. Of two files that want the same clusters only
+  the first comes back.
+- It refuses a volume that has errors. When it is done it checks the whole volume.
+- You can rehearse it without touching the drive: `recover ... --restore --diff try.fxdiff`, then `diff list` and `diff apply`.
 
 ### `label <target> [partition] [NAME | --clear]`
 

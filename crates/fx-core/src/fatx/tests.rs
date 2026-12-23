@@ -3850,4 +3850,277 @@ mod undeleting {
         // moving A has to know how long the longest path under it is, and it must come to an end
         assert!(vol.rename(a, other, "A", false).is_err());
     }
+
+    // ---- putting what was found back on the volume ----
+
+    fn restore(vol: &mut FatxVolume, found: &Deleted, paths: &[&str], uncertain: bool) -> Restored {
+        let wanted: Vec<usize> = paths
+            .iter()
+            .map(|path| found.entries.iter().position(|e| e.path == *path).unwrap())
+            .collect();
+        vol.restore_deleted(found, &wanted, RestoreOptions { uncertain }, |_, _| {})
+            .unwrap()
+    }
+
+    /// Read again from the drive, nothing may be wrong with it, not even a leaked cluster.
+    fn clean_after_reopening(device: &Arc<MemoryDevice>, mut vol: FatxVolume) -> FatxVolume {
+        vol.flush().unwrap();
+        let mut vol = reopen(device, vol);
+        let report = vol.check(false, |_| {}).unwrap();
+        assert!(report.is_clean(), "{:?}", report.issues);
+        vol
+    }
+
+    fn names_in(vol: &mut FatxVolume, path: &str) -> Vec<String> {
+        let folder = vol.resolve(path).unwrap();
+        let mut names: Vec<String> = vol.children(folder).unwrap().into_iter().map(|c| c.name).collect();
+        names.sort();
+        names
+    }
+
+    fn why_skipped(report: &Restored, path: &str) -> String {
+        report
+            .items
+            .iter()
+            .find(|i| i.path == path)
+            .and_then(|i| i.skipped.clone())
+            .unwrap_or_else(|| panic!("{path} wasn't skipped: {:?}", report.items))
+    }
+
+    #[test]
+    fn an_intact_file_is_put_back_with_its_contents_and_dates() {
+        let (device, mut volume) = small();
+        let root = volume.root();
+        put(&mut volume, root, "keep.bin", 2 * CS, 1);
+        let (gone, data) = put(&mut volume, root, "gone.bin", 3 * CS + 100, 2);
+        modified_on(&mut volume, gone, date(2026, 3, 4));
+        let before = volume.info(gone);
+        let chain = chain_of(&mut volume, gone);
+        volume.delete(gone).unwrap();
+
+        let (mut volume, found) = found_after_reopening(&device, volume);
+        let report = restore(&mut volume, &found, &["\\gone.bin"], false);
+        assert_eq!((report.restored(), report.skipped()), (1, 0), "{:?}", report.items);
+
+        let mut volume = clean_after_reopening(&device, volume);
+        let id = volume.resolve("\\gone.bin").unwrap();
+        let after = volume.info(id);
+        assert_eq!(
+            (after.size, after.first_cluster, after.attributes),
+            (before.size, before.first_cluster, before.attributes)
+        );
+        assert_eq!((after.created, after.modified), (before.created, before.modified));
+        assert_eq!(chain_of(&mut volume, id), chain);
+        assert_same(&read_all(&mut volume, id), &data, "gone.bin");
+        assert!(volume.find_deleted(FindOptions::default()).unwrap().entries.is_empty());
+    }
+
+    #[test]
+    fn a_file_with_nothing_in_it_comes_back() {
+        let (device, mut volume) = small();
+        let root = volume.root();
+        let empty = volume.create_file(root, "empty.txt").unwrap();
+        volume.delete(empty).unwrap();
+        let (mut volume, found) = found_after_reopening(&device, volume);
+        assert_eq!(restore(&mut volume, &found, &["\\empty.txt"], false).restored(), 1);
+        let mut volume = clean_after_reopening(&device, volume);
+        let id = volume.resolve("\\empty.txt").unwrap();
+        assert_eq!(volume.info(id).size, 0);
+    }
+
+    #[test]
+    fn a_file_in_a_deleted_folder_brings_the_folder_back_and_leaves_the_rest_deleted() {
+        let (device, mut volume) = small();
+        let root = volume.root();
+        let folder = volume.create_directory(root, "saves").unwrap();
+        let inner = volume.create_directory(folder, "deep").unwrap();
+        let (x, x_data) = put(&mut volume, inner, "x.bin", CS + 10, 21);
+        let (y, y_data) = put(&mut volume, folder, "y.bin", 2 * CS, 22);
+        for id in [x, inner, y, folder] {
+            volume.delete(id).unwrap();
+        }
+
+        let (mut volume, found) = found_after_reopening(&device, volume);
+        let report = restore(&mut volume, &found, &["\\saves\\deep\\x.bin"], false);
+        let tried: Vec<&str> = report.items.iter().map(|i| i.path.as_str()).collect();
+        assert_eq!(tried, ["\\saves", "\\saves\\deep", "\\saves\\deep\\x.bin"]);
+        assert_eq!(report.skipped(), 0, "{:?}", report.items);
+
+        let mut volume = clean_after_reopening(&device, volume);
+        assert_eq!(names_in(&mut volume, "\\saves"), ["deep"]);
+        let id = volume.resolve("\\saves\\deep\\x.bin").unwrap();
+        assert_same(&read_all(&mut volume, id), &x_data, "x.bin");
+
+        // what stayed deleted is still found in the folder that is back, and can follow
+        let found = volume.find_deleted(FindOptions::default()).unwrap();
+        assert_eq!(restore(&mut volume, &found, &["\\saves\\y.bin"], false).restored(), 1);
+        let mut volume = clean_after_reopening(&device, volume);
+        let id = volume.resolve("\\saves\\y.bin").unwrap();
+        assert_same(&read_all(&mut volume, id), &y_data, "y.bin");
+    }
+
+    #[test]
+    fn a_folder_deleted_without_emptying_it_comes_back_empty_and_sound() {
+        let (device, mut volume) = small();
+        let root = volume.root();
+        let folder = volume.create_directory(root, "saves").unwrap();
+        let (x, x_data) = put(&mut volume, folder, "x.bin", CS, 31);
+        // as a tool that only takes the folder out does it: the entry of the file stays as it was,
+        // and the clusters of both are freed
+        let (folder_cluster, x_cluster) = (volume.info(folder).first_cluster, volume.info(x).first_cluster);
+        volume.detach(folder).unwrap();
+        volume.set_fat(folder_cluster, 0).unwrap();
+        volume.set_fat(x_cluster, 0).unwrap();
+
+        let (mut volume, found) = found_after_reopening(&device, volume);
+        assert_eq!(restore(&mut volume, &found, &["\\saves"], false).restored(), 1);
+        let mut volume = clean_after_reopening(&device, volume);
+        assert!(names_in(&mut volume, "\\saves").is_empty());
+        let found = volume.find_deleted(FindOptions::default()).unwrap();
+        assert_eq!(restore(&mut volume, &found, &["\\saves\\x.bin"], false).restored(), 1);
+        let mut volume = clean_after_reopening(&device, volume);
+        let id = volume.resolve("\\saves\\x.bin").unwrap();
+        assert_same(&read_all(&mut volume, id), &x_data, "x.bin");
+    }
+
+    #[test]
+    fn two_that_want_the_same_clusters_are_not_both_put_back() {
+        let (device, mut volume) = small();
+        let root = volume.root();
+        let other = volume.create_directory(root, "other").unwrap();
+        let (first, _) = put(&mut volume, root, "first.bin", 2 * CS, 43);
+        let cluster = volume.info(first).first_cluster;
+        volume.delete(first).unwrap();
+        volume.hint = cluster;
+        let (second, _) = put(&mut volume, other, "second.bin", 2 * CS, 44);
+        assert_eq!(volume.info(second).first_cluster, cluster);
+        volume.delete(second).unwrap();
+
+        let (mut volume, found) = found_after_reopening(&device, volume);
+        let both = ["\\first.bin", "\\other\\second.bin"];
+        for path in both {
+            assert_eq!(entry(&found, path).chances, Recoverability::Contested);
+        }
+        let careful = restore(&mut volume, &found, &both, false);
+        assert_eq!(careful.restored(), 0);
+        assert!(why_skipped(&careful, "\\first.bin").contains("contested"));
+        let report = restore(&mut volume, &found, &both, true);
+        assert_eq!((report.restored(), report.skipped()), (1, 1), "{:?}", report.items);
+        assert!(why_skipped(&report, "\\other\\second.bin").contains("in use again"));
+        clean_after_reopening(&device, volume);
+    }
+
+    #[test]
+    fn clusters_used_since_the_list_was_made_are_left_alone() {
+        let (device, mut volume) = small();
+        let root = volume.root();
+        let other = volume.create_directory(root, "other").unwrap();
+        let (gone, _) = put(&mut volume, root, "gone.bin", CS, 51);
+        let cluster = volume.info(gone).first_cluster;
+        volume.delete(gone).unwrap();
+        let (mut volume, found) = found_after_reopening(&device, volume);
+
+        let other = volume.find("other").unwrap().unwrap_or(other);
+        live_file_owning(&mut volume, other, "new.bin", cluster);
+        let report = restore(&mut volume, &found, &["\\gone.bin"], true);
+        assert!(why_skipped(&report, "\\gone.bin").contains("in use again"));
+        assert!(volume.find("gone.bin").unwrap().is_none());
+        let new = volume.resolve("other\\new.bin").unwrap();
+        assert_eq!(volume.info(new).first_cluster, cluster);
+    }
+
+    #[test]
+    fn a_name_that_is_taken_is_not_written_over() {
+        let (device, mut volume) = small();
+        let root = volume.root();
+        let (gone, _) = put(&mut volume, root, "save.bin", CS, 61);
+        volume.delete(gone).unwrap();
+        let (mut volume, found) = found_after_reopening(&device, volume);
+        let root = volume.root();
+        let (_, newer) = put(&mut volume, root, "SAVE.BIN", 2 * CS, 62);
+        let report = restore(&mut volume, &found, &["\\save.bin"], true);
+        assert!(why_skipped(&report, "\\save.bin").contains("that name"));
+        let id = volume.resolve("save.bin").unwrap();
+        assert_same(&read_all(&mut volume, id), &newer, "the newer file");
+    }
+
+    #[test]
+    fn an_entry_left_after_the_end_of_a_folder_comes_back_and_brings_nothing_else_with_it() {
+        let (device, mut volume) = small();
+        let root = volume.root();
+        put(&mut volume, root, "keep.bin", CS, 71);
+        let (filler, _) = put(&mut volume, root, "filler.bin", CS, 72);
+        let (gone, data) = put(&mut volume, root, "gone.bin", CS, 73);
+        let (stale, _) = put(&mut volume, root, "stale.bin", CS, 74);
+        let (filler_at, filler_cluster) = (entry_at(&volume, filler), volume.info(filler).first_cluster);
+        let stale_cluster = volume.info(stale).first_cluster;
+        volume.delete(gone).unwrap();
+        // the end is moved back to where filler was. The entry of stale stays, looking as if it
+        // were there, and its clusters are free
+        volume.set_fat(filler_cluster, 0).unwrap();
+        volume.set_fat(stale_cluster, 0).unwrap();
+        volume.flush().unwrap();
+        device.write_at(filler_at, &[0xFF; 64]).unwrap();
+
+        let (mut volume, found) = found_after_reopening(&device, volume);
+        assert_eq!(entry(&found, "\\gone.bin").chances, Recoverability::Intact);
+        assert_eq!(restore(&mut volume, &found, &["\\gone.bin"], false).restored(), 1);
+
+        let mut volume = clean_after_reopening(&device, volume);
+        assert_eq!(names_in(&mut volume, "\\"), ["gone.bin", "keep.bin"]);
+        let id = volume.resolve("gone.bin").unwrap();
+        assert_same(&read_all(&mut volume, id), &data, "gone.bin");
+        // and what was left behind can still be found
+        let found = volume.find_deleted(FindOptions::default()).unwrap();
+        assert!(
+            found.entries.iter().any(|e| e.path == "\\stale.bin"),
+            "{:?}",
+            found.entries
+        );
+    }
+
+    #[test]
+    fn a_folder_whose_cluster_holds_something_else_now_is_not_put_back() {
+        let (device, mut volume) = small();
+        let root = volume.root();
+        let folder = volume.create_directory(root, "saves").unwrap();
+        let cluster = volume.info(folder).first_cluster;
+        volume.delete(folder).unwrap();
+        device
+            .write_at(volume.geometry.cluster_offset(cluster), &random_bytes(CS, 81))
+            .unwrap();
+        let (mut volume, found) = found_after_reopening(&device, volume);
+        let report = restore(&mut volume, &found, &["\\saves"], true);
+        assert!(why_skipped(&report, "\\saves").contains("doesn't hold a folder"));
+        assert!(volume.find("saves").unwrap().is_none());
+        clean_after_reopening(&device, volume);
+    }
+
+    #[test]
+    fn nothing_is_put_back_on_a_volume_that_is_read_only_or_has_errors() {
+        let (device, mut volume) = small();
+        let root = volume.root();
+        let (keep, _) = put(&mut volume, root, "keep.bin", 3 * CS, 91);
+        let (gone, _) = put(&mut volume, root, "gone.bin", CS, 92);
+        let first = volume.info(keep).first_cluster;
+        volume.delete(gone).unwrap();
+        let (mut volume, found) = found_after_reopening(&device, volume);
+
+        let shared: Device = device.clone();
+        let mut read_only = FatxVolume::open(shared, false).unwrap();
+        assert!(
+            read_only
+                .restore_deleted(&found, &[0], RestoreOptions::default(), |_, _| {})
+                .is_err()
+        );
+
+        // keep.bin now runs into a free cluster, which is an error
+        volume.set_fat(first, 0).unwrap();
+        volume.flush().unwrap();
+        let mut volume = reopen(&device, volume);
+        let err = volume
+            .restore_deleted(&found, &[0], RestoreOptions::default(), |_, _| {})
+            .unwrap_err();
+        assert!(err.to_string().contains("fsck"), "{err}");
+    }
 }

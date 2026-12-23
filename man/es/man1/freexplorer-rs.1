@@ -19,7 +19,7 @@ pero en un disco duro no son FATX), y también valen los nombres cortos de fatx:
 \fBsc\fR, \fBgc\fR y \fBxdv\fR. Una unidad de memoria tiene \fBsyscache\fR y \fBcontent\fR, y un disco de kit de desarrollo
 tiene \fBdashboard\fR (\fBxdv\fR) y \fBcontent\fR. Todo es de solo lectura salvo que la orden cambie cosas.
 .PP
-Las mismas operaciones están en la ventana, \fBfreexplorer-rs-gui\fR(1), salvo reparar con \fBfsck --fix\fR, \fBrecover\fR y
+Las mismas operaciones están en la ventana, \fBfreexplorer-rs-gui\fR(1), salvo reparar con \fBfsck --fix\fR y
 \fBget\fR y \fBput\fR como órdenes. Revisar, aplicar y descartar cambios de prueba, y hacer una copia de seguridad que sigue
 adelante pasando por partes ilegibles, están en las dos.
 .SH PERMISOS
@@ -39,13 +39,16 @@ que suele ser el modo 4K de un adaptador.
 Muestra las particiones de un disco o imagen y, para un disco, cómo se direcciona. \fB--usage\fR añade cuánto se usa de cada
 partición. \fB--find-volumes\fR lee todo el disco y dice dónde está cada volumen XTAF o FATX, para un disco que no se reconoce.
 .TP
-.B recover \fIdestino\fR [partición] [--extract \fIcarpeta\fR] [--path \fItexto\fR] [--only-intact] [--all] [--no-leaked-chains]
-Busca archivos y carpetas que se borraron. Nunca escribe en el disco. Una entrada borrada conserva su nombre, tamaño y fecha pero
+.B recover \fIdestino\fR [partición] [--extract \fIcarpeta\fR] [--path \fItexto\fR] [--only-intact] [--all] [--no-leaked-chains] [--restore [--uncertain] [--allow-pc-disk]]
+Busca archivos y carpetas que se borraron. Solo \fB--restore\fR escribe en el disco. Una entrada borrada conserva su nombre, tamaño y fecha pero
 no su lista de clústeres, así que se adivina desde el primer clúster, tomando los libres uno tras otro. Cada uno se califica
 \fBintact\fR (sus clústeres estaban libres y seguidos), \fBscattered\fR (hubo que saltar clústeres en uso), \fBcontested\fR
 (la suposición de otro archivo borrado tiene algunos de los mismos clústeres) o \fBlost\fR (nada que leer). \fB--extract\fR copia
 lo que se puede leer a una carpeta de este ordenador, con un \fBrecovery-report.txt\fR. \fB--path\fR se queda con lo que tenga el
 texto en su ruta, \fB--all\fR lista también lo perdido y \fB--only-intact\fR deja fuera el resto.
+\fB--restore\fR devuelve los intactos a su sitio, con las carpetas borradas en que están, y luego comprueba el
+volumen. \fB--uncertain\fR devuelve también los dispersos y disputados, que pueden tener datos de otro. No
+escribe en los clústeres de datos. Se puede ensayar antes con \fB--diff\fR.
 .TP
 .B fsck \fIdestino\fR [partición] [--fix [--auto | --yes | --no]]
 Comprueba si una partición tiene daños. \fB--fix\fR pregunta cada reparación antes de hacerla, y no se cambia nada a lo que no

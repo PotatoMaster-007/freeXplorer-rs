@@ -140,9 +140,9 @@ looking around
          --find-volumes reads all of the drive and says where every XTAF or FATX volume is,
          which is for a drive that isn't recognised, a USB drive for one
   recover <target> [partition] [--extract FOLDER] [--path TEXT] [--only-intact] [--all]
-         [--no-leaked-chains]
-         looks for files and folders that were deleted and says how sure it is of each. It never
-         writes to the drive. What was deleted keeps its name, its size and its date, but not the list
+         [--no-leaked-chains] [--restore [--uncertain] [--allow-pc-disk]]
+         looks for files and folders that were deleted and says how sure it is of each. Only
+         --restore writes to the drive. What was deleted keeps its name, its size and its date, but not the list
          of clusters it was in, so that is guessed: from its first cluster on, the free ones are taken
          one after the other. intact: they were free and in one run. scattered: clusters in use had to
          be skipped, or a chain of leaked ones was taken in. contested: another deleted file's guess
@@ -151,6 +151,9 @@ looking around
          that isn't taken to a file that would have the same one. --path only keeps what has TEXT in
          its path, --all lists what is lost too, --only-intact leaves out the rest, and
          --no-leaked-chains doesn't take in chains of clusters that belong to nothing.
+         --restore puts back, where they were, the ones that are intact (with the deleted folders
+         they are in), and then checks the volume. --uncertain puts back the scattered and contested
+         ones too, which may hold somebody else's data. Try it first with --diff FILE.
   fsck <target> [partition] [--fix [--auto | --yes | --no]]
                                         check a partition for damage
          --fix asks about each repair before it makes it: cutting a chain that goes wrong,

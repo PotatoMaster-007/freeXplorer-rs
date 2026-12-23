@@ -19,7 +19,7 @@ drive), and the short names of fatx work as well: \fBx2\fR, \fBx1\fR, \fBse1\fR,
 \fBdashboard\fR (\fBxdv\fR) and \fBcontent\fR. Everything is read-only unless the command
 changes things.
 .PP
-The same operations are in the window, \fBfreexplorer-rs-gui\fR(1), except repairing with \fBfsck --fix\fR, \fBrecover\fR and
+The same operations are in the window, \fBfreexplorer-rs-gui\fR(1), except repairing with \fBfsck --fix\fR and
 \fBget\fR and \fBput\fR as commands. Reviewing, applying and discarding try-out
 changes, and making a backup that keeps going past unreadable parts, are in both.
 .SH PERMISSIONS
@@ -39,14 +39,17 @@ normally shows, which is usually an adapter's 4K mode.
 Show the partitions on a drive or image, and for a disk how it is addressed. \fB--usage\fR adds how much of each partition is
 used. \fB--find-volumes\fR reads all of the drive and says where every XTAF or FATX volume is, for a drive that isn't recognised.
 .TP
-.B recover \fItarget\fR [partition] [--extract \fIfolder\fR] [--path \fItext\fR] [--only-intact] [--all] [--no-leaked-chains]
-Looks for files and folders that were deleted. It never writes to the drive. A deleted entry keeps its
+.B recover \fItarget\fR [partition] [--extract \fIfolder\fR] [--path \fItext\fR] [--only-intact] [--all] [--no-leaked-chains] [--restore [--uncertain] [--allow-pc-disk]]
+Looks for files and folders that were deleted. Only \fB--restore\fR writes to the drive. A deleted entry keeps its
 name, size and date but not its list of clusters, so that is guessed from the first cluster on, taking
 the free ones one after the other. Each one is called \fBintact\fR (its clusters were free and in one
 run), \fBscattered\fR (clusters in use had to be skipped), \fBcontested\fR (another deleted file's guess has
 some of the same clusters) or \fBlost\fR (nothing to read). \fB--extract\fR copies what can be read to a
 folder of this computer, with a \fBrecovery-report.txt\fR. \fB--path\fR keeps what has the text in its path,
 \fB--all\fR lists what is lost too, and \fB--only-intact\fR leaves out the rest.
+\fB--restore\fR puts the intact ones back where they were, with the deleted folders they are in, and then
+checks the volume. \fB--uncertain\fR puts back the scattered and contested ones too, which may hold
+somebody else's data. Data clusters are not written. It can be tried first with \fB--diff\fR.
 .TP
 .B fsck \fItarget\fR [partition] [--fix [--auto | --yes | --no]]
 Check a partition for damage. \fB--fix\fR asks about each repair before it makes it, and nothing is

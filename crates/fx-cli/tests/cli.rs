@@ -1908,3 +1908,55 @@ fn recover_options_that_need_a_value_say_so() {
         assert!(r.err.contains(&format!("{flag} needs")), "{flag}: {}", r.err);
     }
 }
+
+#[test]
+fn recover_restore_puts_the_files_back_on_the_drive() {
+    let dir = TempDir::new().unwrap();
+    let (image, contents) = image_with_deleted(&dir, &["keep.bin"], &["gone.bin", "also gone.bin"]);
+
+    let r = exec(&["recover", s(&image), "--restore", "--path", "also"]);
+    assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+    assert!(r.out.contains("1 put back, 0 skipped"), "{}", r.out);
+    assert!(r.out.contains("checks without errors"), "{}", r.out);
+    let r = exec(&["ls", s(&image)]);
+    assert!(r.out.contains("also gone.bin"), "{}", r.out);
+    assert_eq!(r.out.matches("gone.bin").count(), 1, "{}", r.out);
+
+    let r = exec(&["recover", s(&image), "--restore"]);
+    assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+    let out = dir.path().join("back");
+    fs::create_dir(&out).unwrap();
+    for (name, data) in &contents {
+        let r = exec(&["get", s(&image), &format!("\\{name}"), s(&out)]);
+        assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+        assert_eq!(&fs::read(out.join(name)).unwrap(), data, "{name}");
+    }
+    assert_eq!(exec(&["fsck", s(&image)]).code, 0);
+}
+
+#[test]
+fn recover_restore_can_be_tried_in_a_changes_file_without_touching_the_image() {
+    let dir = TempDir::new().unwrap();
+    let (image, _) = image_with_deleted(&dir, &["keep.bin"], &["gone.bin"]);
+    let before = fs::read(&image).unwrap();
+    let diff = dir.path().join("try.fxdiff");
+    let r = exec(&["recover", s(&image), "--restore", "--diff", s(&diff)]);
+    assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+    assert_eq!(fs::read(&image).unwrap(), before, "the image changed");
+    let r = exec(&["diff", "list", s(&image), "--diff", s(&diff)]);
+    assert!(r.out.contains("gone.bin"), "{}{}", r.out, r.err);
+}
+
+#[test]
+fn recover_restore_refuses_options_that_dont_go_together() {
+    let dir = TempDir::new().unwrap();
+    let image = volume_image(&dir, "v.img");
+    let out = dir.path().join("out");
+    for args in [
+        vec!["recover", s(&image), "--restore", "--extract", s(&out)],
+        vec!["recover", s(&image), "--uncertain"],
+    ] {
+        let r = exec(&args);
+        assert_eq!(r.code, 2, "{args:?} {}{}", r.out, r.err);
+    }
+}

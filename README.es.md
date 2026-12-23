@@ -20,7 +20,7 @@ Se escribió a partir de la documentación pública del sistema de archivos. No 
 - **Hacer y restaurar copias de seguridad** de un disco entero en un solo archivo verificado, incluso de un disco que está fallando: lo que no se puede leer se guarda como ceros, se informa, y la copia queda marcada como incompleta.
 - **Probar los cambios antes.** Cada escritura puede ir a un archivo de cambios aparte en vez de al disco, para revisarlo, aplicarlo detrás de una copia verificada o tirarlo. El archivo sirve para el mismo disco por otro puerto o adaptador, con sectores de 512 o de 4096 bytes.
 - **Comprobar y reparar** un volumen (`fsck`): cadenas que dan vueltas o terminan en clústeres libres, tamaños incorrectos, clústeres compartidos, carpetas que no se pueden leer y clústeres que no son de nadie, que se guardan como archivos en `lost_found` y no se tiran. Cada reparación se pregunta antes.
-- **Buscar archivos borrados** (`recover`), decir lo seguro que está de cada uno y copiar fuera lo que se puede leer. Nunca escribe en el disco.
+- **Buscar archivos borrados** (`recover`), decir lo seguro que está de cada uno, copiar fuera lo que se puede leer o devolverlo a su sitio (`--restore`). Buscar y copiar fuera nunca escriben en el disco.
 - **Sacar archivos de un volumen dañado** con `get`, incluso saltando las partes que no se pueden leer.
 
 La ventana tiene las seis primeras. [La línea de comandos](docs/es/CLI.md) las tiene todas.
