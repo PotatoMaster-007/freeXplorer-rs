@@ -12,7 +12,6 @@
 use std::collections::BTreeSet;
 
 use super::name::{self, MAX_PATH_LENGTH};
-use super::node::NodeId;
 use super::undelete::{Deleted, DeletedEntry, Recoverability, has, name_length_of};
 use super::volume::{ENTRY_SIZE, FatxVolume, MAX_ENTRIES_PER_DIRECTORY};
 use crate::error::{Error, ErrorKind, Result};
@@ -243,17 +242,8 @@ impl FatxVolume {
 
         let mut node = self.parse_entry(&entry.raw, name_length_of(&entry.raw));
         node.first_cluster = clusters.first().copied().unwrap_or(0);
-        // an entry written where the end was must be followed by the end, or by entries that
-        // are deleted, or what was left behind there would show up again
-        let sealed = if slot == end { self.seal_after(parent, slot)? } else { 0 };
         let id = self.alloc(node);
         self.attach(parent, id, slot)?;
-        let slots = &mut self.nodes[parent.0]
-            .children
-            .as_mut()
-            .expect("the listing was loaded above")
-            .slots;
-        slots.resize(slots.len() + sealed, None);
 
         for c in clusters {
             leaked[(c >> 6) as usize] &= !(1u64 << (c & 63));
@@ -306,25 +296,5 @@ impl FatxVolume {
         }
         self.device.write_at(offset, &buffer)?;
         Ok(())
-    }
-
-    /// Marks as deleted whatever follows `slot` in a directory up to the next end, and says how
-    /// many entries that was. Their names, sizes and clusters stay, to be found again.
-    fn seal_after(&mut self, directory: NodeId, slot: usize) -> Result<usize> {
-        let capacity =
-            (self.listing(directory).clusters.len() * self.entries_per_cluster).min(MAX_ENTRIES_PER_DIRECTORY);
-        let mut sealed = 0;
-        for next in slot + 1..capacity {
-            let offset = self.slot_offset(directory, next);
-            let mut marker = [0u8; 1];
-            self.device.read_at(offset, &mut marker)?;
-            match marker[0] {
-                0 | 0xFF => break,
-                DELETED => {}
-                _ => self.device.write_at(offset, &[DELETED])?,
-            }
-            sealed += 1;
-        }
-        Ok(sealed)
     }
 }

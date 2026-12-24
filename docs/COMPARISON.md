@@ -25,7 +25,7 @@ page of the free60 wiki.
   run it** (it needs C++26, FUSE 3 and Boost), so its column is what its manuals and code show, not something I saw work.
 - **Original:** I read its complete source code, built it and ran its 225 tests (all pass) on Linux x86_64 with Rust
   1.100.1. Every ❌ in its column was checked in the code: the command, option or module does not exist.
-- **This version:** built with `--locked`; `cargo fmt --check` and `cargo clippy -D warnings` give no warnings; its 548
+- **This version:** built with `--locked`; `cargo fmt --check` and `cargo clippy -D warnings` give no warnings; its 552
   tests pass. Every ✅ is backed by automated tests or by reading the code. **No physical drive was tested in this
   review**; statements about hardware testing (README) are quoted as the author's own.
 - **free60:** the [FATX](https://free60.org/System-Software/Systems/FATX) page of the wiki. It is a community wiki, not
@@ -78,6 +78,7 @@ page of the free60 wiki.
 
 | | FATX | Original | This version |
 |---|---|---|---|
+| File explorer without mounting, in a window | ❌ (has no window) | ❌ | ✅ *Browse...*: copy in and out and delete, with progress, verification and try-out mode |
 | List | through the mount | ✅ `ls`, with `-l` | ✅ `ls`, with `-l` |
 | Copy from the drive to the PC | through the mount | ✅ `get` | ✅ `get`; skips damaged folders that loop; tolerant mode with a report of unreadable sectors |
 | Copy from the PC to the drive | through the mount | ✅ `put` | ✅ `put`; `--dry-run`, and `--verify`, which reads back and compares SHA-256 |
@@ -188,7 +189,7 @@ page of the free60 wiki.
 
 | | FATX | Original | This version |
 |---|---|---|---|
-| Tests | ✅ 581 cases (googletest, 9 files in `tests/`) and integration scripts | ✅ 225 (core 158, CLI 27, platform 22, GUI 14, mount 4) | ✅ 548 (core 336, CLI 104, mount 31, platform 30, GUI 47) |
+| Tests | ✅ 581 cases (googletest, 9 files in `tests/`) and integration scripts | ✅ 225 (core 158, CLI 27, platform 22, GUI 14, mount 4) | ✅ 552 (core 344, CLI 99, mount 31, platform 30, GUI 48) |
 | Memory and concurrency analysis | ✅ coverage, dead code, sanitizers, memcheck, helgrind, drd | n.a. (Rust) | n.a. (Rust) |
 | `unsafe` code | n.a. (C++) | 25 blocks, also on Linux and macOS; no `forbid`/`deny(unsafe_code)` | 10 blocks, all Windows-only and isolated; the compiler forbids it in the rest of the crates (`forbid`/`deny(unsafe_code)`) |
 | Fuzzing | ❔ | ❌ | ✅ `cargo-fuzz`: scanner, volume (with repair), changes-file reader and settings reader; found and fixed a real loop |
@@ -240,6 +241,7 @@ Checked in the original's code and in FATX's manuals and code. In parentheses, w
 - **Background mounting, with owner, permissions and FUSE options** (FATX too; the original doesn't).
 - **Changing the label of an already formatted volume** with `label` (FATX too; the original only sets it when
   formatting).
+- **A file explorer in the window**, which copies and deletes without mounting (neither of the other two).
 - **A build guide, a window guide and a command-line guide** in Spanish and English, and a physical-drive test plan
   (neither of the other two).
 - **Fuzzing, continuous integration and coverage measurement** (neither of the other two; FATX has coverage and analysis
@@ -262,12 +264,11 @@ Checked in the original's code and in FATX's manuals and code. In parentheses, w
 | item | status |
 |---|---|
 | `diff undo` (undo what was applied by copying back only what changed) | pending |
-| A typed API in the core (review, apply, discard), so nothing has to read the CLI's text | pending |
 | A privileged helper (polkit/`pkexec`) for the window | pending (the group and the `udev` rule cover the need) |
 | A fast `diff list` (skip files that don't touch changed blocks) | pending (today it reads everything) |
 | `ddrescue`-style recovery: a map to resume, retries, reverse reading, more passes | partial (two passes, report, cap) |
 | Volume write ordering with barriers, and 4096-byte blocks | pending |
-| A built-in explorer in the window, and `fsck --fix`, `get`, `put` in the window | pending |
+| In the window: `fsck --fix`, new folders, move, rename and copying that tolerates unreadable sectors | pending |
 
 ### The original: what it has and what it doesn't
 
@@ -320,7 +321,6 @@ effort; none has been started.
 | proposal | what it would be for | effort and risk |
 |---|---|---|
 | **Resize and clone to a bigger drive** (the `resize.fatx` of FATX's `TODO`, seen as "move my drive to a bigger one") | the most requested use of console drives: switching to a bigger one without losing anything | high; the most delicate, the FAT and the clusters have to move. It would lean on the trial mode and the verified copy |
-| **A stable API in the core** (a typed module to review, apply and discard) | the window no longer reading the command line's text | medium; it is already on the list |
 | **Show deleted files in the mount**, like `fusefatx -r` | see and recover from any file explorer | medium |
 | **Safe write ordering** (barriers between data, FAT and entries) and an **operations log** | a power cut leaves orphaned clusters, not damaged folders; being able to tell what was done | high; touches the write core |
 | **Lost-entry scanner** (the item from FATX's `TODO`) | recover names and structure when a folder was lost, without depending on a healthy tree | medium-high |

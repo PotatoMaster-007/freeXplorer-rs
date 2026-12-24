@@ -23,7 +23,8 @@ It was written from public documentation of the file system. No code from any ot
 - **Find deleted files** (`recover`), say how sure it is of each one, copy out what can be read, or put it back where it was (`--restore`). Looking and copying out never write to the drive.
 - **Copy files off a damaged volume** with `get`, including past parts that can't be read.
 
-The window has the first six. [The command line](docs/CLI.md) has all of them.
+The window has the first seven, with two limits: it checks volumes but doesn't repair them, and its explorer copies and
+deletes but doesn't make folders, move or rename. [The command line](docs/CLI.md) has all of them.
 
 ## Documentation
 

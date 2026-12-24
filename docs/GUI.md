@@ -4,8 +4,8 @@
 
 `freexplorer-rs-gui` is the same program with buttons. Light or dark mode is the switch at the top right, and the
 window remembers it and what is chosen in *Mount options* for the next time. *Allow writing when mounting* is not
-remembered: it always starts off. Everything the window does is done by the same code as the
-[command line](CLI.md), so the two always agree.
+remembered: it always starts off. The window and the [command line](CLI.md) are built on the same code, so the two
+agree.
 
 ![The window in light mode](../screenshots/light.png)
 
@@ -63,11 +63,28 @@ can't be written to from the window.
 | **Try-out changes...** | appears while try-out mode is on: review, apply or discard the changes. See below | `diff list`, `diff apply`, `diff discard` |
 | **Check** | looks for damage in the selected partition (read-only). Looks through the changes file too while try-out mode is on | `fsck` (without `--fix`) |
 | **Label...** | shows the volume label and changes it (15 characters at most; empty removes it). Needs the partition unmounted | `label` |
+| **Browse...** | shows the folders of the selected partition and copies files in and out and deletes them, without mounting. See below | `ls`, `get`, `put`, `rm` |
 | **Recover...** | looks for deleted files on the selected partition. See below. Needs the partition unmounted | `recover` |
 | **Format...** | erases partitions. See below | `format` |
 
-Repairing a damaged volume (`fsck --fix`) and copying files with a command
-(`get`, `put`) are command line only for now. Once a partition is mounted, copying is done in the file manager.
+Repairing a damaged volume (`fsck --fix`), making folders, moving, renaming, and copying off a drive with unreadable
+sectors (`get --tolerate-read-errors`) are command line only for now.
+
+## Browse
+
+*Browse...* puts an explorer where the list of partitions was. The partition must not be mounted. Click a folder to open
+it, *Up* to go back and *Close* to return to the partitions.
+
+- **Copy to computer...** copies what is ticked to a folder you choose. The drive is only read.
+- **Add files...** and **Add folder...** copy into the folder shown. A file that is there already is left and listed,
+  unless *Replace existing* is ticked. With *Verify*, on by default, each file is read back and compared by SHA-256 and the
+  volume is checked afterwards.
+- **Delete...** asks first, naming what goes. Folders go with everything in them. *Recover...* can look for what was
+  deleted as long as nothing has been written over it.
+
+Before writing, the volume is checked, and nothing is written to one that has errors; on a big drive that check takes a
+while. Copies show their progress and can be stopped: what was copied before stays and a file that was half way is
+removed. With try-out mode on, adding and deleting go to the changes file and the folders are shown as they would be.
 
 ## Recover
 

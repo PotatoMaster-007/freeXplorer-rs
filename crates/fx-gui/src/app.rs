@@ -9,6 +9,7 @@ use fx_core::xbox360::layout;
 use fx_core::xbox360::scanner::DetectedPartition;
 use fx_platform::{DiskInfo, safety};
 
+use crate::explorer::Explorer;
 use crate::jobs::{self, Msg, Reporter};
 use crate::model::{
     BackupForm, ChangesForm, FormatForm, FormatInfo, LabelForm, Loaded, MountChoices, MountState, PartRow, RecoverForm,
@@ -38,6 +39,7 @@ pub enum Then {
     InstallDriver,
     Quit,
     StopJob,
+    ExplorerDelete,
 }
 
 pub enum Modal {
@@ -81,6 +83,8 @@ pub struct App {
     driver_installing: bool,
     driver_restart: bool,
     pub modal: Option<Modal>,
+    /// The file explorer, when it is open in place of the list of partitions.
+    pub explorer: Option<Explorer>,
     pub dark: bool,
     pub palette: Palette,
 
@@ -117,6 +121,7 @@ impl App {
             driver_installing: false,
             driver_restart: false,
             modal: None,
+            explorer: None,
             dark,
             palette: theme::palette(dark),
             queue: VecDeque::new(),
@@ -334,6 +339,22 @@ impl App {
             Msg::OpenRestore(info) => self.modal = Some(Modal::Restore(Box::new(RestoreForm::new(info)))),
             Msg::OpenLabel(info) => self.modal = Some(Modal::Label(Box::new(LabelForm::new(info)))),
             Msg::OpenRecover(info) => self.modal = Some(Modal::Recover(Box::new(RecoverForm::new(info)))),
+            Msg::Explored { key, part_id, result } => {
+                let Some(explorer) = self
+                    .explorer
+                    .as_mut()
+                    .filter(|e| e.key == key && e.part.id() == part_id)
+                else {
+                    return;
+                };
+                match result {
+                    Ok(listing) => explorer.show(listing),
+                    Err(err) => {
+                        self.explorer = None;
+                        self.show_error(err);
+                    }
+                }
+            }
             Msg::DriverInstalled { restart_needed } => {
                 self.driver_installing = false;
                 self.driver_restart = restart_needed;
@@ -664,11 +685,14 @@ impl App {
     }
 
     pub fn changes_review(&mut self, form: &ChangesForm) {
+        let Some(source) = self.sources.iter().find(|s| s.key == form.key).cloned() else {
+            return;
+        };
         let form = form.clone();
         self.run(
             true,
             Some("Stop looking through the changes?\n\nNothing is changed on the drive either way."),
-            move |r| jobs::review_changes(r, form),
+            move |r| jobs::review_changes(r, source, form),
         );
     }
 
@@ -687,13 +711,16 @@ impl App {
         if !form.can_apply() {
             return;
         }
+        let Some(source) = self.sources.iter().find(|s| s.key == form.key).cloned() else {
+            return;
+        };
         let form = form.clone();
         self.run(
             true,
             Some(
                 "Stop?\n\nWhile the backup is still being made nothing has been written to the drive, and the backup is deleted. Once the changes are being written they can't be stopped.",
             ),
-            move |r| jobs::apply_changes(r, form),
+            move |r| jobs::apply_changes(r, source, form),
         );
     }
 
@@ -884,6 +911,123 @@ impl App {
         self.run(false, None, move |r| jobs::put_back(r, source, part, form));
     }
 
+    pub fn open_explorer(&mut self) {
+        let (Some(source), Some(part)) = (self.selected_source().cloned(), self.selected_partition().cloned()) else {
+            return;
+        };
+        if let Some(problem) = self.mount_choices.changes_problem() {
+            self.show_error(problem);
+            return;
+        }
+        if self.mounted_from(&source.key) {
+            self.show_error("Unmount this drive's partitions before browsing them.");
+            return;
+        }
+        self.explorer = Some(Explorer::new(source.key, part.detected));
+        self.explorer_go("\\".into());
+    }
+
+    /// The folder the explorer is on, as a job needs it. None closes the explorer: the drive is
+    /// gone or another one was picked.
+    fn explored(&mut self, path: Option<String>) -> Option<jobs::Where> {
+        let explorer = self.explorer.as_ref()?;
+        let source = self
+            .sources
+            .iter()
+            .find(|s| s.key == explorer.key && self.selected.as_deref() == Some(s.key.as_str()))
+            .cloned();
+        let Some(source) = source else {
+            self.explorer = None;
+            return None;
+        };
+        Some(jobs::Where {
+            source,
+            part: explorer.part.clone(),
+            changes: self.mount_choices.changes_path(),
+            path: path.unwrap_or_else(|| explorer.path.clone()),
+        })
+    }
+
+    pub fn explorer_go(&mut self, path: String) {
+        let Some(at) = self.explored(Some(path)) else {
+            return;
+        };
+        self.run(false, None, move |r| jobs::explore(r, at));
+    }
+
+    pub fn explorer_copy_out(&mut self, folder: PathBuf) {
+        let Some(at) = self.explored(None) else {
+            return;
+        };
+        let Some(explorer) = &self.explorer else {
+            return;
+        };
+        let (paths, replace) = (explorer.chosen_paths(), explorer.replace);
+        self.run(true, None, move |r| {
+            jobs::explorer_copy_out(r, at, paths, folder, replace)
+        });
+    }
+
+    /// Whether the explorer may write now, saying why if it may not.
+    fn explorer_may_write(&mut self, at: &jobs::Where) -> bool {
+        if let Some(problem) = self.mount_choices.changes_problem() {
+            self.show_error(problem);
+            return false;
+        }
+        if self.mounted_from(&at.source.key) {
+            self.show_error("Unmount this drive's partitions before writing to them.");
+            return false;
+        }
+        // with a changes file the drive itself is only read
+        if at.changes.is_none()
+            && let Some(disk) = &at.source.disk
+            && let Err(why) = safety::check_write(disk, false)
+        {
+            self.show_error(why);
+            return false;
+        }
+        true
+    }
+
+    pub fn explorer_add(&mut self, sources: Vec<PathBuf>) {
+        let Some(at) = self.explored(None) else {
+            return;
+        };
+        let Some(explorer) = &self.explorer else {
+            return;
+        };
+        let (replace, verify) = (explorer.replace, explorer.verify);
+        if !self.explorer_may_write(&at) {
+            return;
+        }
+        self.run(
+            true,
+            Some("Stop copying?\n\nThe files added so far stay, the one half way is removed."),
+            move |r| jobs::explorer_add(r, at, sources, replace, verify),
+        );
+    }
+
+    /// Asks before anything is deleted.
+    pub fn explorer_delete(&mut self) {
+        let Some(question) = self.explorer.as_ref().map(Explorer::delete_question) else {
+            return;
+        };
+        self.confirm("Delete?", &question, Then::ExplorerDelete);
+    }
+
+    fn explorer_delete_confirmed(&mut self) {
+        let Some(at) = self.explored(None) else {
+            return;
+        };
+        let Some(paths) = self.explorer.as_ref().map(Explorer::chosen_paths) else {
+            return;
+        };
+        if !self.explorer_may_write(&at) {
+            return;
+        }
+        self.run(false, None, move |r| jobs::explorer_delete(r, at, paths));
+    }
+
     pub fn check_selected(&mut self) {
         let (Some(source), Some(part)) = (self.selected_source().cloned(), self.selected_partition().cloned()) else {
             return;
@@ -1038,6 +1182,7 @@ impl App {
             }
             Then::Quit => self.unmount_all(true),
             Then::StopJob => self.stop_job(),
+            Then::ExplorerDelete => self.explorer_delete_confirmed(),
         }
     }
 

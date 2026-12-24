@@ -8,49 +8,9 @@ use std::sync::{Arc, Mutex};
 
 use fx_core::copy::Cancel;
 use fx_core::device::{BlockDevice, Device, MemoryDevice, SectorAligned, SectorIo};
-use fx_core::fatx::{self, FatxVolume, Flavor, FormatOptions};
+use fx_core::fatx::{self, Flavor, FormatOptions};
 
 use crate::{Context, run};
-
-/// A volume where the entry of `\A\B` points at the cluster of `\A`, so that going down from `\A`
-/// never comes to an end: `\A` holds `B` and `f.txt`, and so does `\A\B`, and so does `\A\B\B`.
-/// It is what `fsck` calls a cluster that is used by another file or loops back.
-pub(crate) fn looped_volume() -> FatxVolume {
-    let length = 1u64 << 20;
-    let memory = Arc::new(MemoryDevice::new(length));
-    let device: Device = memory.clone();
-    fatx::format(
-        &device,
-        0,
-        length,
-        &FormatOptions {
-            flavor: Flavor::Xbox360,
-            sectors_per_cluster: 8,
-            volume_id: Some(1),
-            label: None,
-        },
-        |_| {},
-    )
-    .unwrap();
-    {
-        let mut volume = FatxVolume::open(device.clone(), true).unwrap();
-        let root = volume.root();
-        let a = volume.create_directory(root, "A").unwrap();
-        volume.create_directory(a, "B").unwrap();
-        let file = volume.create_file(a, "f.txt").unwrap();
-        volume.write(file, 0, b"data").unwrap();
-        volume.close().unwrap();
-    }
-    let mut bytes = vec![0u8; length as usize];
-    memory.read_at(0, &mut bytes).unwrap();
-    // name length 1, the attribute of a folder, and the name
-    let entry = |name: u8| bytes.windows(3).position(|window| window == [1, 0x10, name]).unwrap();
-    let (a, b) = (entry(b'A'), entry(b'B'));
-    // after the 42 bytes of the name, the cluster the entry starts at
-    let a_cluster: [u8; 4] = bytes[a + 0x2C..a + 0x30].try_into().unwrap();
-    memory.write_at((b + 0x2C) as u64, &a_cluster).unwrap();
-    FatxVolume::open(device, true).unwrap()
-}
 
 thread_local! {
     static DEVICES: RefCell<HashMap<String, Device>> = RefCell::new(HashMap::new());

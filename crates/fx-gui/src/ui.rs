@@ -51,7 +51,21 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
             top: 14,
             bottom: 6,
         }))
-        .show(ui, |ui| partitions(app, ui));
+        .show(ui, |ui| {
+            // another drive picked, or this one gone, closes the explorer
+            if app
+                .explorer
+                .as_ref()
+                .is_some_and(|e| app.selected.as_deref() != Some(e.key.as_str()))
+            {
+                app.explorer = None;
+            }
+            if app.explorer.is_some() {
+                crate::explorer::panel(app, ui);
+            } else {
+                partitions(app, ui);
+            }
+        });
 }
 
 fn card(p: &Palette) -> Frame {
@@ -161,6 +175,13 @@ fn toolbar(app: &mut App, ui: &mut egui::Ui) {
             }
             if ui.add_enabled(can_label, Button::new("Label...")).clicked() {
                 app.label_selected();
+            }
+            if ui
+                .add_enabled(can_label, Button::new("Browse..."))
+                .on_hover_text("See the folders, copy files in and out and delete, without mounting")
+                .clicked()
+            {
+                app.open_explorer();
             }
             if ui
                 .add_enabled(can_label, Button::new("Recover..."))

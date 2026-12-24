@@ -24,7 +24,7 @@ las tres y contra la página de FATX de la wiki de free60.
   algo que haya visto funcionar.
 - **Original:** leí su código fuente completo, lo compilé y ejecuté sus 225 pruebas (todas pasan) en Linux x86_64 con Rust
   1.100.1. Lo que marco ❌ en su columna lo comprobé en el código: no existe el comando, la opción ni el módulo.
-- **Esta versión:** compilada con `--locked`; `cargo fmt --check` y `cargo clippy -D warnings` no dan avisos; sus 548
+- **Esta versión:** compilada con `--locked`; `cargo fmt --check` y `cargo clippy -D warnings` no dan avisos; sus 552
   pruebas pasan. Todo lo que pongo ✅ se comprobó con pruebas automáticas o leyendo el código. **Nada se probó con un
   disco real en esta revisión**; lo que el autor afirma haber probado en hardware (README) lo cito como suyo.
 - **free60:** la página [FATX](https://free60.org/System-Software/Systems/FATX) de la wiki. Es una wiki de la comunidad,
@@ -77,6 +77,7 @@ las tres y contra la página de FATX de la wiki de free60.
 
 | | FATX | Original | Esta versión |
 |---|---|---|---|
+| Explorador de archivos sin montar, en una ventana | ❌ (no tiene ventana) | ❌ | ✅ *Browse...*: copiar hacia dentro y hacia fuera y borrar, con progreso, verificación y modo de prueba |
 | Listar | por el montaje | ✅ `ls`, con `-l` | ✅ `ls`, con `-l` |
 | Copiar del disco al PC | por el montaje | ✅ `get` | ✅ `get`; salta carpetas dañadas que dan vueltas; modo tolerante con informe de sectores ilegibles |
 | Copiar del PC al disco | por el montaje | ✅ `put` | ✅ `put`; `--dry-run`, y `--verify` que relee y compara SHA-256 |
@@ -187,7 +188,7 @@ las tres y contra la página de FATX de la wiki de free60.
 
 | | FATX | Original | Esta versión |
 |---|---|---|---|
-| Pruebas | ✅ 581 casos (googletest, 9 archivos en `tests/`) y guiones de integración | ✅ 225 (núcleo 158, CLI 27, plataforma 22, ventana 14, montaje 4) | ✅ 548 (núcleo 336, CLI 104, montaje 31, plataforma 30, ventana 47) |
+| Pruebas | ✅ 581 casos (googletest, 9 archivos en `tests/`) y guiones de integración | ✅ 225 (núcleo 158, CLI 27, plataforma 22, ventana 14, montaje 4) | ✅ 552 (núcleo 344, CLI 99, montaje 31, plataforma 30, ventana 48) |
 | Análisis de memoria y concurrencia | ✅ cobertura, código muerto, sanitizadores, memcheck, helgrind, drd | n.a. (Rust) | n.a. (Rust) |
 | Código `unsafe` | n.a. (C++) | 25 bloques, también en Linux y macOS; sin `forbid`/`deny(unsafe_code)` | 10 bloques, todos solo de Windows y aislados; el resto de los crates lo prohíbe el compilador (`forbid`/`deny(unsafe_code)`) |
 | Fuzzing | ❔ | ❌ | ✅ `cargo-fuzz`: escáner, volumen (con reparación), lector de cambios y de preferencias; encontró y corrigió un bucle real |
@@ -237,6 +238,7 @@ Comprobado en el código del original y en los manuales y el código de FATX. En
 - **Todo probado con sectores de 4096** (unidad simulada) y entre adaptadores de 512 y de 4096 (ninguno de los otros dos).
 - **Montaje en segundo plano, con propietario, permisos y opciones de FUSE** (FATX también; el original no).
 - **Cambiar la etiqueta de un volumen ya formateado** con `label` (FATX también; el original solo la fija al formatear).
+- **Un explorador de archivos en la ventana**, que copia y borra sin montar (ninguno de los otros dos).
 - **Una guía de compilación, de la ventana y de la línea de comandos** en español e inglés, y un plan de pruebas físicas
   (ninguno de los otros dos).
 - **Fuzzing, integración continua y medición de cobertura** (ninguno de los otros dos; FATX tiene scripts de cobertura y
@@ -259,12 +261,11 @@ Comprobado en el código del original y en los manuales y el código de FATX. En
 | punto | estado |
 |---|---|
 | `diff undo` (deshacer lo aplicado copiando de vuelta solo lo cambiado) | pendiente |
-| API tipada en el núcleo (revisar, aplicar, descartar), para no leer el texto de la CLI | pendiente |
 | Ayudante con privilegios (polkit/`pkexec`) para la ventana | pendiente (el grupo y la regla `udev` cubren la necesidad) |
 | `diff list` rápido (saltar archivos que no tocan bloques cambiados) | pendiente (hoy lee todo) |
 | Recuperación estilo `ddrescue`: mapa para reanudar, reintentos, lectura inversa, más pasadas | parcial (dos pasadas, informe, tope) |
 | Orden de escritura del volumen con barreras y bloques de 4096 | pendiente |
-| Explorador integrado en la ventana, y `fsck --fix`, `get`, `put` en la ventana | pendiente |
+| En la ventana: `fsck --fix`, crear carpetas, mover, renombrar y copiar tolerando sectores ilegibles | pendiente |
 
 ### El original: lo que tiene y lo que no
 
@@ -318,7 +319,6 @@ esfuerzo; ninguna se ha empezado.
 | propuesta | para qué serviría | esfuerzo y riesgo |
 |---|---|---|
 | **Redimensionar y clonar a un disco mayor** (el `resize.fatx` del `TODO` de FATX, pensado como "pasar mi disco a uno más grande") | el uso más pedido de los discos de consola: cambiar a uno más grande sin perder nada | alto; es lo más delicado, hay que mover la FAT y los clústeres. Se apoyaría en el modo de prueba y en la copia verificada |
-| **Una API estable en el núcleo** (módulo tipado para revisar, aplicar y descartar) | que la ventana deje de leer el texto de la línea de comandos | medio; es ya un punto de la lista |
 | **Mostrar los borrados en el montaje**, como `fusefatx -r` | ver y recuperar desde cualquier explorador | medio |
 | **Orden de escritura seguro** (barreras entre datos, FAT y entradas) y **registro de operaciones** | que un corte de luz deje clústeres huérfanos y no carpetas dañadas; poder saber qué se hizo | alto; toca el núcleo de escritura |
 | **Escáner de entradas perdidas** (el punto del `TODO` de FATX) | recuperar nombres y estructura cuando una carpeta se perdió, sin depender de que el árbol esté sano | medio-alto |

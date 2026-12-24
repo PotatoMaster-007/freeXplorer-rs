@@ -4,6 +4,7 @@
 
 mod app;
 mod dialogs;
+mod explorer;
 mod jobs;
 mod model;
 mod settings;

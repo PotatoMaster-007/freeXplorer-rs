@@ -3,6 +3,7 @@
 #![deny(unsafe_code)]
 
 pub mod backup;
+pub mod changes;
 pub mod copy;
 pub mod device;
 pub mod error;
@@ -11,6 +12,7 @@ pub mod fatx;
 pub mod overlay;
 pub mod size;
 pub mod sparse;
+pub mod transfer;
 pub mod usb;
 pub mod xbox360;
 

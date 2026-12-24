@@ -23,7 +23,8 @@ Se escribió a partir de la documentación pública del sistema de archivos. No 
 - **Buscar archivos borrados** (`recover`), decir lo seguro que está de cada uno, copiar fuera lo que se puede leer o devolverlo a su sitio (`--restore`). Buscar y copiar fuera nunca escriben en el disco.
 - **Sacar archivos de un volumen dañado** con `get`, incluso saltando las partes que no se pueden leer.
 
-La ventana tiene las seis primeras. [La línea de comandos](docs/es/CLI.md) las tiene todas.
+La ventana tiene las siete primeras, con dos límites: comprueba los volúmenes pero no los repara, y su explorador copia y
+borra pero no crea carpetas, mueve ni renombra. [La línea de comandos](docs/es/CLI.md) las tiene todas.
 
 ## Documentación
 

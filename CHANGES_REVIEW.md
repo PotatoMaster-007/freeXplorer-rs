@@ -100,8 +100,9 @@ The documentation was rewritten to reflect the current state. `README.md` is now
 - `.fxdiff` still requires the exact same disk size: an adapter that truncates the final incomplete sector reports a different size and is rejected. A `.fxdiff` created by this version is not opened by the previous version (identity changed), although this version opens files from the previous one.
 - `fsck --fix` and `recover` were tested only with images, simulated damage and fuzzing. Removing a folder from the tree loses its original names; this is intended for images or copies, not the only copy of the data.
 - Fuzzing of the `.fxdiff` reader gets only slightly beyond the header because every record contains a SHA-256 that a fuzzer cannot guess. Normal tests cover the rest.
-- The GUI does not repair (`fsck --fix`) or copy files with commands (`get`, `put`); those remain CLI-only.
-- **Known problem, not fixed:** if a folder has entries left after its end marker (as a tool that moves the end back leaves them), `put` and `mkdir` can write over that marker and make an old entry show up again, with free clusters, which `fsck` reports as an error. `recover --restore` already prevents it; normal writes don't. Reproduced with a test on an image.
+- The GUI does not repair (`fsck --fix`), and its explorer does not make folders, move or rename; those remain CLI-only.
+- **Fixed:** if a folder had entries left after its end marker, `put`, `mkdir` and `mv` could write over that marker and make an old entry with free clusters show up again. Those entries are now marked deleted when something is written where the end was.
+- **Behaviour change:** the first Ctrl+C during `get` or `put` now stops the copy and removes the file that was half way (before, they didn't notice it and a second Ctrl+C was needed, which killed the program).
 - The physical-drive validation sequence is in [PHYSICAL_DISK_TEST_PLAN.md](PHYSICAL_DISK_TEST_PLAN.md).
 
 ## Security and dependency review (1.0.0-rc.2)

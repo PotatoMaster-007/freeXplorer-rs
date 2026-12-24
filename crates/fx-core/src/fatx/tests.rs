@@ -4123,4 +4123,61 @@ mod undeleting {
             .unwrap_err();
         assert!(err.to_string().contains("fsck"), "{err}");
     }
+
+    /// A folder whose end was moved back, as a tool may leave it: `keep.bin`, the end, and after
+    /// it an entry that still looks like a file although its clusters are free.
+    fn with_leftover_after_the_end(folder: &str) -> (Arc<MemoryDevice>, FatxVolume) {
+        let (device, mut volume) = small();
+        let parent = volume.create_directories(folder).unwrap();
+        put(&mut volume, parent, "keep.bin", CS, 71);
+        let (filler, _) = put(&mut volume, parent, "filler.bin", CS, 72);
+        let (stale, _) = put(&mut volume, parent, "stale.bin", CS, 74);
+        let at = entry_at(&volume, filler);
+        for cluster in [volume.info(filler).first_cluster, volume.info(stale).first_cluster] {
+            volume.set_fat(cluster, 0).unwrap();
+        }
+        volume.flush().unwrap();
+        device.write_at(at, &[0xFF; 64]).unwrap();
+        let mut volume = reopen(&device, volume);
+        assert!(volume.check(false, |_| {}).unwrap().is_clean());
+        let volume = reopen(&device, volume);
+        (device, volume)
+    }
+
+    #[test]
+    fn creating_where_the_end_was_doesnt_bring_back_what_was_left_after_it() {
+        for folder in ["\\", "\\saves"] {
+            let (device, mut volume) = with_leftover_after_the_end(folder);
+            let parent = volume.resolve(folder).unwrap();
+            let (_, data) = put(&mut volume, parent, "new.bin", CS, 75);
+            let mut volume = clean_after_reopening(&device, volume);
+            assert_eq!(names_in(&mut volume, folder), ["keep.bin", "new.bin"]);
+            let id = volume.resolve(&format!("{folder}\\new.bin")).unwrap();
+            assert_same(&read_all(&mut volume, id), &data, "new.bin");
+            // and what was left behind is still there to be looked for
+            let found = volume.find_deleted(FindOptions::default()).unwrap();
+            assert!(
+                found.entries.iter().any(|e| e.name == "stale.bin"),
+                "{:?}",
+                found.entries
+            );
+        }
+    }
+
+    #[test]
+    fn a_new_folder_or_a_moved_file_doesnt_bring_it_back_either() {
+        let (device, mut volume) = with_leftover_after_the_end("\\saves");
+        let saves = volume.resolve("\\saves").unwrap();
+        volume.create_directory(saves, "more").unwrap();
+        let mut volume = clean_after_reopening(&device, volume);
+        assert_eq!(names_in(&mut volume, "\\saves"), ["keep.bin", "more"]);
+
+        let (device, mut volume) = with_leftover_after_the_end("\\saves");
+        let root = volume.root();
+        let (outside, _) = put(&mut volume, root, "outside.bin", CS, 76);
+        let saves = volume.resolve("\\saves").unwrap();
+        volume.rename(outside, saves, "moved.bin", false).unwrap();
+        let mut volume = clean_after_reopening(&device, volume);
+        assert_eq!(names_in(&mut volume, "\\saves"), ["keep.bin", "moved.bin"]);
+    }
 }

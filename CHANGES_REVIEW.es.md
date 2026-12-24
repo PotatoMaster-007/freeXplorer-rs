@@ -21,13 +21,13 @@ Esta copia incorpora correcciones y mejoras al código fuente. No significa que 
 | 6. `diff undo` | pendiente |
 | 7. Fuzzing con `cargo-fuzz` | hecho (cuatro objetivos), con un fallo real corregido |
 | Reducir la superficie `unsafe` de Windows | hecho: Win32 de alto nivel, Registro, carga de DLL y UAC usan envoltorios seguros; quedan 10 expresiones FFI `unsafe` explícitas en tres áreas específicas de Windows |
-| 8. API tipada en `fx-core` para revisar, aplicar y descartar | pendiente |
+| 8. API tipada en `fx-core` para revisar, aplicar y descartar | hecho: `fx-core/src/changes.rs` y `transfer.rs`; la ventana ya no lee texto de la línea de comandos |
 | 9. Ayudante con privilegios (polkit/`pkexec`) para la ventana | pendiente (el uso con grupo y regla udev cubre la necesidad de fondo) |
 | 10. `fsck --fix` de verdad | hecho: cadenas, tamaños, compartidos, huérfanos a `lost_found`, y carpetas ilegibles (marcar entradas, terminar en 4096, sacar la carpeta con nota); con pruebas de daños aleatorios |
 | 11. `diff list` rápido | pendiente (hoy lee y hashea todos los archivos de las dos versiones) |
 | 12. Recuperación al estilo `ddrescue` | parcial: dos pasadas, informe de sectores y tope; faltan fichero de mapa para reanudar, reintentos configurables, lectura inversa y más pasadas |
 | 13. Orden de escritura del volumen con barreras y bloques de 4096 | pendiente |
-| 14. Explorador integrado | pendiente |
+| 14. Explorador integrado | explorador hecho (*Browse...*); `fsck --fix`, `get` tolerante, crear carpeta y mover siguen solo en la línea de comandos |
 
 ## Correcciones
 
@@ -103,8 +103,9 @@ La documentación se rehízo para reflejar el estado actual: `README.md` es ahor
 - El `.fxdiff` sigue pidiendo el mismo tamaño exacto del disco: un adaptador que recorte el último sector incompleto presentaría otro tamaño y se rechazaría. Un `.fxdiff` creado con esta versión no lo abre la anterior (la identidad cambió), aunque esta sí abre los de la anterior.
 - `fsck --fix` y `recover` solo se probaron con imágenes, con daños simulados y con fuzzing. Sacar una carpeta del árbol pierde los nombres de lo que había dentro: está pensado para imágenes o copias, no para el único ejemplar de los datos.
 - El fuzzing del lector de `.fxdiff` apenas pasa de la cabecera, porque cada registro lleva un SHA-256 que un fuzzer no puede adivinar. El resto lo cubren las pruebas normales.
-- La ventana no repara (`fsck --fix`) ni copia archivos con un comando (`get`, `put`): eso es solo de la línea de comandos por ahora.
-- **Problema conocido, sin corregir:** si en una carpeta quedaron entradas después de la marca de fin (lo deja una herramienta que retrocede el fin), `put` y `mkdir` pueden escribir en esa marca y hacer reaparecer una entrada vieja cuyos clústeres están libres, que `fsck` informa como error. `recover --restore` ya lo evita; las escrituras normales no. Reproducido con una prueba sobre una imagen.
+- La ventana no repara (`fsck --fix`), y su explorador no crea carpetas, mueve ni renombra: eso es solo de la línea de comandos por ahora.
+- **Corregido:** si en una carpeta quedaban entradas después de la marca de fin, `put`, `mkdir` y `mv` podían escribir en esa marca y hacer reaparecer una entrada vieja con los clústeres libres. Ahora esas entradas quedan marcadas como borradas al escribir donde estaba el fin.
+- **Cambio de comportamiento:** el primer Ctrl+C durante `get` o `put` ahora detiene la copia y borra el archivo que iba a medias (antes no lo atendían y hacía falta un segundo Ctrl+C, que cortaba el programa).
 - La secuencia de validación para una unidad física está en `PHYSICAL_DISK_TEST_PLAN.md`.
 
 ## Revisión de seguridad y dependencias (1.0.0-rc.2)

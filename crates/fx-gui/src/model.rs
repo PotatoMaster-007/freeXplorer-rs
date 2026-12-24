@@ -698,48 +698,6 @@ impl ChangesForm {
     pub fn can_apply(&self) -> bool {
         self.backup_problem().is_none() && self.confirmed()
     }
-
-    /// The words after `diff apply` on the command line, or None while something is missing.
-    pub fn apply_args(&self) -> Option<Vec<String>> {
-        if !self.can_apply() {
-            return None;
-        }
-        let backup = std::path::absolute(self.backup.trim()).unwrap_or_else(|_| PathBuf::from(self.backup.trim()));
-        let mut args = vec![
-            "diff".to_string(),
-            "apply".into(),
-            self.spec.clone(),
-            self.file.to_string_lossy().into_owned(),
-            backup.to_string_lossy().into_owned(),
-        ];
-        match &self.disk {
-            Some(_) => args.extend(["--confirm".to_string(), self.typed.clone()]),
-            None => args.push("--yes".into()),
-        }
-        Some(args)
-    }
-
-    /// The words after `diff list` on the command line.
-    pub fn review_args(&self) -> Vec<String> {
-        vec![
-            "diff".to_string(),
-            "list".into(),
-            self.spec.clone(),
-            self.part_id.clone(),
-            "--diff".into(),
-            self.file.to_string_lossy().into_owned(),
-        ]
-    }
-
-    /// The words after `diff discard` on the command line.
-    pub fn discard_args(&self) -> Vec<String> {
-        vec![
-            "diff".to_string(),
-            "discard".into(),
-            self.file.to_string_lossy().into_owned(),
-            "--yes".into(),
-        ]
-    }
 }
 
 // ---- restore ----
@@ -1554,24 +1512,18 @@ mod tests {
         form.understood = true;
         assert!(!form.can_apply());
         form.typed = "disk 4".into();
-        assert!(form.apply_args().is_none());
+        assert!(!form.can_apply());
         form.typed = "disk 3".into();
-        let args = form.apply_args().unwrap();
-        assert_eq!(&args[..3], ["diff", "apply", "disk:3"]);
-        assert_eq!(&args[args.len() - 2..], ["--confirm", "disk 3"]);
-        assert!(
-            !args.contains(&"--yes".to_string()),
-            "a real drive is never confirmed with --yes"
-        );
+        assert!(form.can_apply());
 
         // and the place for the backup still has to be fine
         form.backup = String::new();
         form.refresh();
-        assert!(form.apply_args().is_none());
+        assert!(!form.can_apply());
     }
 
     #[test]
-    fn reviewing_and_discarding_name_the_partition_and_the_file() {
+    fn the_changes_form_knows_its_partition_and_file() {
         let dir = tempfile::tempdir().unwrap();
         let scan = console_scan(6 << 30);
         let part = PartRow {
@@ -1582,12 +1534,10 @@ mod tests {
         let source = SourceRow::from_disk(&disk("3", 6 << 30, false, false));
         let file = dir.path().join("try.fxdiff");
         let form = ChangesForm::new(&source, &part, file.clone(), dir.path());
-        let file = file.to_string_lossy().into_owned();
         assert_eq!(
-            form.review_args(),
-            ["diff", "list", "disk:3", "content", "--diff", file.as_str()]
+            (form.part_id.as_str(), form.file.as_path()),
+            ("content", file.as_path())
         );
-        assert_eq!(form.discard_args(), ["diff", "discard", file.as_str(), "--yes"]);
         assert_eq!(form.file_name(), "try.fxdiff");
     }
 

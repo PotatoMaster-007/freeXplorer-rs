@@ -4,8 +4,8 @@
 
 `freexplorer-rs-gui` es el mismo programa con botones. El modo claro u oscuro es el interruptor de arriba a la derecha, y la
 ventana lo recuerda, igual que lo elegido en *Mount options*, para la próxima vez. *Allow writing when mounting* no se
-recuerda: siempre empieza desactivado. Todo lo que hace la ventana lo hace el mismo código que la
-[línea de comandos](CLI.md), así que las dos siempre coinciden. Los textos de la ventana están en inglés, y aquí se
+recuerda: siempre empieza desactivado. La ventana y la [línea de comandos](CLI.md) se apoyan en el mismo código,
+así que las dos coinciden. Los textos de la ventana están en inglés, y aquí se
 conservan tal como aparecen.
 
 ![La ventana en modo claro](../../screenshots/light.png)
@@ -65,11 +65,28 @@ archivos montados) no se pueden escribir desde la ventana.
 | **Try-out changes...** | aparece mientras el modo de prueba está activado: revisar, aplicar o descartar los cambios. Mira más abajo | `diff list`, `diff apply`, `diff discard` |
 | **Check** | busca daños en la partición seleccionada (solo lectura). También mira dentro del archivo de cambios mientras el modo de prueba está activado | `fsck` (sin `--fix`) |
 | **Label...** | muestra la etiqueta del volumen y la cambia (15 caracteres como máximo; vacía la quita). Necesita la partición desmontada | `label` |
+| **Browse...** | enseña las carpetas de la partición seleccionada, copia archivos hacia dentro y hacia fuera y los borra, sin montar. Mira más abajo | `ls`, `get`, `put`, `rm` |
 | **Recover...** | busca archivos borrados en la partición seleccionada. Mira más abajo. Necesita la partición desmontada | `recover` |
 | **Format...** | borra particiones. Mira más abajo | `format` |
 
-Reparar un volumen dañado (`fsck --fix`) y copiar archivos con un comando (`get`,
-`put`) son, por ahora, solo de la línea de comandos. Con una partición montada, se copia con el explorador de archivos.
+Reparar un volumen dañado (`fsck --fix`), crear carpetas, mover, renombrar y copiar de un disco con sectores ilegibles
+(`get --tolerate-read-errors`) son, por ahora, solo de la línea de comandos.
+
+## Browse
+
+*Browse...* pone un explorador donde estaba la lista de particiones. La partición no puede estar montada. Pulsa una carpeta
+para abrirla, *Up* para volver atrás y *Close* para regresar a las particiones.
+
+- **Copy to computer...** copia lo marcado a la carpeta que elijas. El disco solo se lee.
+- **Add files...** y **Add folder...** copian a la carpeta que se ve. Un archivo que ya existe se deja y se avisa, salvo que
+  marques *Replace existing*. Con *Verify*, activado por defecto, cada archivo se vuelve a leer y se compara por SHA-256, y
+  al final se comprueba el volumen.
+- **Delete...** pregunta antes, diciendo qué se va. Las carpetas se van con todo lo que tienen. *Recover...* puede buscar lo
+  borrado mientras no se haya escrito encima.
+
+Antes de escribir se comprueba el volumen, y no se escribe en uno con errores; en un disco grande esa comprobación tarda.
+Las copias enseñan su progreso y se pueden parar: lo copiado antes se queda y el archivo que iba a medias se borra. Con el
+modo de prueba activado, añadir y borrar van al archivo de cambios y las carpetas se ven como quedarían.
 
 ## Recover
 
