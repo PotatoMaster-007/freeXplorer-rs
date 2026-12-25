@@ -19,7 +19,8 @@ freexplorer-rs-gui [archivo-de-copia ...] [--no-elevate]
 Abrir un disco real necesita permisos de administrador. En Windows la ventana los pide una vez, al arrancar
 (`--no-elevate` lo evita, solo para mirar archivos de imagen); en Linux y macOS arráncala con `sudo`, o en Linux da acceso
 a tu usuario al disco con una regla de udev (mira [COMPILAR.md](COMPILAR.md#usarlo-sin-root-linux)). Cualquier archivo que
-pongas en la línea de comandos se abre como si lo hubieras cargado con *Load backup...*.
+pongas en la línea de comandos se abre como si lo hubieras cargado con *Load backup...*. Las carpetas
+(una memoria USB) no: se cargan con *Load USB drive...*.
 
 Los ajustes (modo oscuro y lo elegido en *Mount options*) se guardan en `settings.json`, en una carpeta llamada
 `freeXplorer-rs` dentro de `%APPDATA%` en Windows, `~/Library/Application Support` en macOS, y `$XDG_CONFIG_HOME` (o
@@ -50,7 +51,7 @@ archivos montados) no se pueden escribir desde la ventana.
 | **Load backup...** | añade un archivo de copia de seguridad (o cualquier imagen) a la lista de discos, para mirar dentro. También puedes arrancar el programa con el nombre del archivo | una imagen como destino |
 | **Load USB drive...** | añade una memoria USB que preparó una consola: elige la carpeta donde está montada, la que tiene la carpeta `Xbox360` | la carpeta como destino |
 | **Create backup...** | guarda el disco seleccionado entero en un archivo, con un `.sha256` al lado. Opciones: releerlo después y comparar (más lento), y *Keep going past parts of the drive that can't be read* (las guarda como ceros, escribe un `.bad-sectors.txt` y marca la copia como incompleta) | `backup` |
-| **Restore backup...** | escribe una copia de seguridad en otro disco para dejarlo como un clon exacto. Borra el destino: antes tienes que escribir su nombre. Una copia incompleta lo avisa y necesita marcar *Restore it anyway, I accept that parts of it are missing*. *Keep this drive's own security sector* deja los primeros 512 KB del destino como están | `restore` |
+| **Restore backup...** | escribe una copia de seguridad en otro disco para dejarlo como un clon exacto. Borra el destino: antes tienes que escribir su nombre. Una copia incompleta lo avisa y necesita marcar *Restore it anyway, I accept that parts of it are missing*. *Keep this drive's own security sector* deja los primeros 512 KB del destino como están. También puedes hacer que relea el disco después y lo compare con la copia | `restore` |
 | **Refresh** | vuelve a buscar discos (después de conectar uno) | `list` |
 
 ### Segunda fila
@@ -140,10 +141,12 @@ particiones del disco están desmontadas:
 *Format...* borra particiones, y antes tienes que escribir el nombre del disco.
 
 - **Format the drive** borra las particiones que marques: Content y la partición de compatibilidad con Xbox 1, más las
-  particiones del sistema si el disco no las tiene. *Limit Content to (GB)* deja el resto sin usar, y se puede elegir el
-  tamaño de clúster.
+  particiones del sistema si el disco no las tiene. *Limit Content to (GB)* deja el resto sin usar, y se pueden elegir el
+  tamaño de clúster y la etiqueta (*Volume label*) de Content.
 - **Only the Xbox 1 Compatibility partition** la crea si el disco no la tiene, o la borra y la vuelve a crear. No se toca
-  nada más. Hay una casilla para formatearla al estilo de la Xbox original (little endian).
+  nada más.
+- **Advanced** (con cualquiera de las dos) tiene una casilla para formatear la partición de compatibilidad al estilo de
+  la Xbox original (little endian), lo mismo que `--compat-flavor xbox1`.
 
 No sirve para memorias USB: esas se formatean con la consola.
 

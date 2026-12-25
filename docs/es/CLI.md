@@ -66,12 +66,17 @@ desarrollo `dashboard` y `content`. También valen los nombres cortos de `fatx`:
 reciben justo después del destino. Se puede omitir cuando el disco solo tiene una partición FATX que abrir, y si no el comando
 lista las que se pueden elegir.
 
+Una memoria USB preparada por una consola muestra `syscache`, `sysext`, `sysext2` y `content`, y ahí las cuatro son FATX.
+
 ### Rutas
 
 Las rutas dentro del disco usan barras invertidas, empezando por la raíz de la partición: `\Content\0000000000000000`. En un
 terminal de Linux o macOS ponlas entre comillas (`'\Games'`) o duplica la barra (`\\Games`), o el terminal se la come. Los
-nombres no distinguen mayúsculas (FATX las ignora), tienen como mucho 42 caracteres y solo usan los caracteres que FATX permite.
+nombres no distinguen mayúsculas (FATX las ignora), tienen como mucho 42 caracteres y solo usan letras sin acentos, dígitos, espacio y
+``! # $ % & ' ( ) - . @ [ ] ^ _ ` { } ~``. No valen `" * + , / : ; < = > ? \ |`.
 `--cutname` acorta los nombres más largos en vez de rechazarlos, y `put --dry-run` dice de antemano cuáles se rechazarían.
+
+Los tamaños admiten los sufijos `K`, `M`, `G` y `T` en potencias de 1024 (`512M`, `8G`, `1.5T`).
 
 ### Seguridad
 
@@ -89,7 +94,7 @@ nombres no distinguen mayúsculas (FATX las ignora), tienen como mucho 42 caract
 ### Código de salida
 
 `0` éxito, `1` el comando no se pudo hacer (o terminó con algo que falló o con un aviso, como `get` saltando una carpeta
-dañada o rellenando con ceros partes ilegibles), `2` el comando se usó mal, `130` cancelado con Ctrl+C.
+dañada o rellenando con ceros partes ilegibles), `2` el comando se usó mal, `130` cancelado con Ctrl+C. Excepción: `backup` y `restore` interrumpidos salen con `1`, igual que un borrado sin confirmar.
 
 ## Mirar
 
@@ -106,7 +111,7 @@ Muestra las particiones de un disco o imagen: nombre, tamaño, desplazamiento, f
 `--usage` añade cuánto se usa de cada partición. `--find-volumes` lee todo el disco y dice dónde está cada volumen XTAF o FATX,
 para un disco que no se reconoce (y es la forma de mirar una memoria USB que no muestra nada).
 
-### `ls <destino> [partición] [ruta] [-l]`
+### `ls <destino> [partición] [ruta] [-l]` (alias `dir`)
 
 Lista una carpeta (la raíz por defecto). `-l` añade los atributos, el tamaño y la fecha de cada entrada.
 
@@ -144,6 +149,9 @@ La raíz no se puede sacar: solo se le aplican las dos primeras ofertas.
 Los clústeres que no son de nadie solo se miran cuando ya no quedan errores, porque una carpeta que no se puede leer puede
 estar escondiendo los archivos que son sus dueños. El nombre `lost_found` no lleva el `+` que usa `fatx`, porque la consola
 no lo acepta en un nombre.
+
+**Carpetas escritas por otras herramientas.** FATXplorer admite más de 4096 entradas en una carpeta. Aquí una carpeta así
+no se puede leer, y `--yes` aceptaría terminarla en la entrada 4096: mira antes con `fsck` sin `--fix`.
 
 Una reparación cambia el volumen. Pruébala antes con `--diff ARCHIVO`, o haz una copia del disco.
 
@@ -239,8 +247,13 @@ lo que borraría antes de borrar nada, y se niega (sin borrar nada) si una carpe
 - `--partitions content,compat` formatea solo esas (`--partitions compat` es la forma de rehacer solo la partición de
   compatibilidad con Xbox 1).
 - `--whole` crea un volumen que ocupa toda la imagen; solo para archivos de imagen.
-- `--cluster-size` (16K por defecto), `--content-size` limita la partición de contenido (el resto del disco queda sin usar),
-  `--label` le pone nombre, `--dry-run` muestra lo que se escribiría y no escribe nada.
+- `--cluster-size` (de 4K a 64K) elige el tamaño de clúster de Content, o del volumen con `--whole`; sin él son 16K (más
+  en particiones de varios TB). `compat`, `sysext` y `sysext2` usan siempre 16K.
+- `--label` pone nombre a Content, o al volumen con `--whole`. `--content-size` limita la partición Content (el resto del
+  disco queda sin usar) y `--dry-run` muestra lo que se escribiría y no escribe nada.
+- `--compat-flavor xbox360|xbox1` elige cómo se formatea la partición de compatibilidad: `xbox360` (por defecto, `XTAF`
+  *big-endian*) o `xbox1` (`FATX` *little-endian*, al estilo de la Xbox original). Ninguna de las dos se ha probado en una
+  consola.
 - Lista lo que se va a borrar y pide confirmación: un disco necesita que escribas su nombre (`disk 3`) o `--confirm "disk 3"`,
   y una imagen necesita que escribas `yes` o `--yes`. Sin ninguna de las dos cosas, no se cambia nada.
 
@@ -248,9 +261,9 @@ No sirve para memorias USB (formatéalas con la consola), unidades de memoria ni
 
 ### `new-image <archivo> --size 8G [--partition] [--label NOMBRE] [--cluster-size 16K]`
 
-Crea una imagen vacía para practicar: un disco entero organizado como el de una consola (de al menos 5 GB, aunque el archivo
-solo ocupa el espacio de lo que se escribe), o con `--partition` una sola partición de cualquier tamaño. No acepta las opciones
-de los demás comandos.
+Crea una imagen vacía para practicar: un disco entero organizado como el de una consola (hacen falta algo más de 5 GiB: `5G` no llega y
+`6G` sí; el archivo solo ocupa el espacio de lo que se escribe), o con `--partition` una sola partición de cualquier tamaño. La imagen sale ya formateada. No
+acepta las opciones de los demás comandos.
 
 ## Copias de seguridad
 
@@ -293,7 +306,7 @@ guarda una nota del disco y de cómo estaba conectado, y `diff list` y `diff app
 disco distinto, o este mismo después de haberlo escrito de otra forma, se rechaza. Los archivos de las primeras versiones
 (`FXDIFF01`) hay que volver a crearlos.
 
-### `diff list <destino> --diff ARCHIVO [partición]`
+### `diff list <destino> --diff ARCHIVO [partición]` (alias `diff show`)
 
 Compara los cambios con el disco y lista lo que se añadió (`+`), cambió (`~`) o quitó (`-`). Se lee cada archivo en los dos
 lados, que es la única forma de estar seguro de lo que difiere, así que un disco grande tarda. Se puede parar y no escribe
@@ -312,7 +325,7 @@ list` dice cuántos bloques ya están escritos. La copia que se hace al continua
 guarda también la del primer intento; la otra salida segura es restaurar la primera copia. La escritura no se puede parar una
 vez que ha empezado, porque un disco a medio escribir es peor que uno terminado. Parar mientras se hace la copia es seguro.
 
-### `diff discard <ARCHIVO> [--yes]`
+### `diff discard <ARCHIVO> [--yes]` (alias `diff drop`)
 
 Borra un archivo de cambios, después de preguntar. Solo borra archivos que sean archivos de cambios.
 
@@ -335,12 +348,15 @@ Windows, FUSE 3 en Linux y macFUSE en macOS. De solo lectura salvo con `--rw`.
 | `--background` | monta y sigue en segundo plano, sin terminal, hasta que el disco se desmonte desde fuera (`fusermount3 -u CARPETA`, `umount`) o el proceso reciba SIGTERM; lo que quedaba sin escribir se guarda antes |
 | `--log ARCHIVO` | con `--background`, guarda en `ARCHIVO` lo que imprime la copia en segundo plano |
 
+`--daemon` es un alias de `--background`.
+
 Sin `--background` el comando se queda en primer plano hasta que pulses Enter o Ctrl+C, y también termina cuando el disco se
 desmonta desde fuera. Desmonta antes de desconectar el disco.
 
 ## Opciones de todos los comandos
 
-Todos los comandos que abren un disco o una imagen aceptan estas (todos salvo `format`, `new-image`, `backup` y `restore`):
+Todos los comandos que abren un disco o una imagen aceptan estas (todos salvo `list`, `format`, `new-image`, `backup`, `restore` y
+`diff discard`; `diff apply` rechaza `--offset` y `--size`):
 
 - `--diff ARCHIVO`: mira [Probar las cosas antes](#probar-las-cosas-antes).
 - `--offset POS --size N`: la partición FATX empieza en el byte `POS` (`0x130EB0000`, `4G` o bytes sueltos) y mide `N` (`8G`,
@@ -351,6 +367,10 @@ Todos los comandos que abren un disco o una imagen aceptan estas (todos salvo `f
   mismo resultado y los nombres que solo difieren después del corte siguen siendo distintos. El nombre largo sigue funcionando
   mientras se dé `--cutname`.
 - `--allow-pc-disk`: permite escribir en un disco que el programa toma por un disco del PC. No lo hagas.
+
+## Ayuda y versión
+
+`freexplorer-rs help` (o `--help`, `-h`) muestra el resumen y `freexplorer-rs version` (o `--version`) la versión.
 
 ## Salida para scripts (`--json`)
 

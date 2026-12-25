@@ -63,13 +63,18 @@ console's own cache format), so they can't be browsed. A memory unit shows `sysc
 `xdv` (dashboard). A single-partition image is called `partition`. Commands that take a partition take it right after the target. It can be left out when the
 drive has only one FATX partition to open, and otherwise the command lists the ones to choose from.
 
+A USB stick a console set up shows `syscache`, `sysext`, `sysext2` and `content`, and there all four are FATX.
+
 ### Paths
 
 Paths on the drive use backslashes, starting from the root of the partition: `\Content\0000000000000000`. In a
 Linux or macOS shell quote them (`'\Games'`) or double the slash (`\\Games`), or the shell eats them. Names are
-case-insensitive (FATX ignores capitals), at most 42 characters, and use only the characters FATX allows.
+case-insensitive (FATX ignores capitals), at most 42 characters, and use only unaccented letters, digits, space and
+``! # $ % & ' ( ) - . @ [ ] ^ _ ` { } ~``. `" * + , / : ; < = > ? \ |` are not allowed.
 `--cutname` shortens longer names instead of refusing them, and `put --dry-run` says in advance which names
 would be refused.
+
+Sizes take the suffixes `K`, `M`, `G` and `T` in powers of 1024 (`512M`, `8G`, `1.5T`).
 
 ### Safety
 
@@ -88,7 +93,8 @@ would be refused.
 
 `0` success, `1` the command could not be done (or finished with something that failed or a warning, such as
 `get` skipping a damaged folder or zero-filling unreadable parts), `2` the command was used wrong, `130`
-cancelled with Ctrl+C.
+cancelled with Ctrl+C. Exception: an interrupted `backup` or `restore` exits with `1`, as does an erase that was not
+confirmed.
 
 ## Looking around
 
@@ -104,7 +110,7 @@ Shows the partitions on a drive or image: name, size, offset, format and, for a 
 `--usage` adds how much of each partition is used. `--find-volumes` reads the whole drive and says where every XTAF or FATX
 volume is, for a drive that isn't recognised (and the way to look at a USB stick that shows nothing).
 
-### `ls <target> [partition] [path] [-l]`
+### `ls <target> [partition] [path] [-l]` (alias `dir`)
 
 Lists a folder (the root by default). `-l` adds the attributes, size and date of each entry.
 
@@ -142,6 +148,9 @@ repair. The root can't be taken out: only the first two offers apply to it.
 Leaked clusters are only looked at once no errors are left, because a folder that can't be read may be hiding the
 files that own them. The `lost_found` name has no `+` like the one `fatx` uses, because the console doesn't take it
 in a name.
+
+**Folders written by other tools.** FATXplorer allows more than 4096 entries in a folder. Here such a folder can't be
+read, and `--yes` would agree to end it at entry 4096: look first with `fsck` without `--fix`.
 
 A repair changes the volume. Try it with `--diff FILE` first, or back the drive up.
 
@@ -236,8 +245,12 @@ above it.
 - `--partitions content,compat` formats only those (`--partitions compat` is how to redo just the Xbox 1
   compatibility partition).
 - `--whole` makes one volume over the whole image; image files only.
-- `--cluster-size` (16K by default), `--content-size` limits the content partition (the rest of the drive stays
-  unused), `--label` names it, `--dry-run` shows what would be written and writes nothing.
+- `--cluster-size` (4K to 64K) sets the cluster size of Content, or of the volume with `--whole`; without it, 16K (more
+  on partitions of several TB). `compat`, `sysext` and `sysext2` always use 16K.
+- `--label` names Content, or the volume with `--whole`. `--content-size` limits the content partition (the rest of the
+  drive stays unused) and `--dry-run` shows what would be written and writes nothing.
+- `--compat-flavor xbox360|xbox1` sets how the compatibility partition is formatted: `xbox360` (default, big-endian
+  `XTAF`) or `xbox1` (little-endian `FATX`, original Xbox style). Neither has been tried in a console.
 - It lists what will be erased and asks for confirmation: a disk needs its name typed (`disk 3`) or `--confirm
   "disk 3"`, and an image needs `yes` typed or `--yes`. Without either, nothing is changed.
 
@@ -245,9 +258,9 @@ Not for USB sticks (format those with the console), memory units or devkit drive
 
 ### `new-image <file> --size 8G [--partition] [--label NAME] [--cluster-size 16K]`
 
-Makes an empty image to practise on: a whole drive laid out like a console's (at least 5 GB, though the file only
-takes the space of what is written), or with `--partition` a single partition of any size. Takes no options of
-the other commands.
+Makes an empty image to practise on: a whole drive laid out like a console's (a little over 5 GiB is needed: `5G` is not
+enough and `6G` is; the file only takes the space of what is written), or with `--partition` a single partition of any size. The image comes out
+already formatted. Takes no options of the other commands.
 
 ## Backups
 
@@ -290,7 +303,7 @@ The file keeps a note of the drive and how it was connected, and `diff list` and
 `Used with:`). A different drive, or this one after it was written to some other way, is refused. Files from the
 first versions (`FXDIFF01`) must be recreated.
 
-### `diff list <target> --diff FILE [partition]`
+### `diff list <target> --diff FILE [partition]` (alias `diff show`)
 
 Compares the changes with the drive and lists what was added (`+`), changed (`~`) or removed (`-`). Every file is read
 on both sides, which is the only way to be sure of what differs, so a big drive takes a while. It can be stopped and it
@@ -310,7 +323,7 @@ is then, so keep the one from the first attempt too; the other safe way out is t
 can't be stopped once it has started, because a half written drive is worse than a finished one. Stopping while the
 backup is made is safe.
 
-### `diff discard <FILE> [--yes]`
+### `diff discard <FILE> [--yes]` (alias `diff drop`)
 
 Deletes a changes file, after asking. It only deletes files that are changes files.
 
@@ -333,13 +346,15 @@ FUSE 3 on Linux and macFUSE on macOS. Read-only unless `--rw`.
 | `--background` | mount, then carry on in the background with no terminal until the drive is unmounted from outside (`fusermount3 -u FOLDER`, `umount`) or the process gets SIGTERM; what was left unwritten is saved first |
 | `--log FILE` | with `--background`, keep what the background copy prints in `FILE` |
 
+`--daemon` is an alias of `--background`.
+
 Without `--background` the command stays in the foreground until Enter or Ctrl+C, and also ends when the drive is
 unmounted from outside. Unmount before you unplug the drive.
 
 ## Options for every command
 
-Every command that opens a drive or an image takes these (everything except `format`, `new-image`, `backup` and
-`restore`):
+Every command that opens a drive or an image takes these (everything except `list`, `format`, `new-image`, `backup`,
+`restore` and `diff discard`; `diff apply` refuses `--offset` and `--size`):
 
 - `--diff FILE`: see [Trying things out first](#trying-things-out-first).
 - `--offset POS --size N`: the FATX partition starts at byte `POS` (`0x130EB0000`, `4G` or plain bytes) and is `N`
@@ -349,6 +364,10 @@ Every command that opens a drive or an image takes these (everything except `for
   six hex digits of a hash of the whole name and its extension, so the same name always gives the same result and
   names that only differ after the cut stay different. The long name keeps working as long as `--cutname` is given.
 - `--allow-pc-disk`: allow writing to a disk the program takes for a PC disk. Don't.
+
+## Help and version
+
+`freexplorer-rs help` (or `--help`, `-h`) prints the summary and `freexplorer-rs version` (or `--version`) the version.
 
 ## Output for scripts (`--json`)
 

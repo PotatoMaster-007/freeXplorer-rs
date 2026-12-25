@@ -15,7 +15,7 @@ Además, para esta versión se ejecutaron en Linux, con imágenes y dispositivos
 - Un dispositivo simulado que solo acepta accesos de 4096 bytes alineados (`StrictSectors`) y cuenta los que no lo están: formateo, archivos, `fsck`, `put` y `get`, respaldo, respaldo tolerante, restauración, y cambios de prueba (`.fxdiff`) hechos a través de un adaptador de 512 y aplicados a través de uno de 4096, y al revés. Ningún acceso llegó desalineado.
 - `fsck --fix` sobre volúmenes dañados al azar (cadenas rotas, tamaños, primeros clústeres, nombres de longitud imposible, carpetas pisadas con otros datos, carpetas sin clúster o enviadas a otra cadena): hasta 20.000 volúmenes comprobando que la reparación termina, que no quedan errores, que una segunda no pregunta nada y que los archivos que el daño no tocó siguen idénticos.
 - Fuzzing (`fuzz/`) del escáner de particiones, de la apertura, lectura, comprobación, búsqueda de borrados y reparación de un volumen, del lector de `.fxdiff` y del de preferencias: cientos de miles de ejecuciones, que encontraron y permitieron corregir un bucle en `recover` ante carpetas que se apuntan a sí mismas.
-- La compilación de `fx-core` y `fx-platform` para Windows (`x86_64-pc-windows-msvc`) y macOS (`aarch64-apple-darwin`). El módulo de montaje (WinFsp y macFUSE) y los programas que dependen de él no se compilaron para esos sistemas.
+- La compilación de `fx-core` y `fx-platform` para Windows (`x86_64-pc-windows-msvc`) y macOS (`aarch64-apple-darwin`). El módulo de montaje (WinFsp y macFUSE) y los programas que dependen de él no se compilaron para esos sistemas en aquella revisión local. Hoy `ci.yml` está configurado para compilar y probar el workspace completo en Linux, Windows y macOS (x86_64 y ARM64); comprueba en la pestaña Actions que pasa.
 
 Nada de lo anterior se probó con discos con sectores realmente defectuosos, con una desconexión física, ni en Windows o macOS en ejecución. Los workflows de GitHub Actions del fork ahora intentan compilaciones completas de Release para seis combinaciones de sistema y arquitectura, pero una compilación correcta tampoco demuestra que el montaje funcione en ejecución ni que las operaciones con discos físicos sean seguras.
 
@@ -47,7 +47,7 @@ Nada de lo anterior se probó con discos con sectores realmente defectuosos, con
 Con una imagen descartable (no con tu disco):
 
 - Monta una partición y, desde otra terminal, desmóntala con `fusermount3 -u CARPETA`. En un segundo la fila debe volver a «sin montar» y el registro debe decir que se desmontó desde fuera. En Windows esto no se detecta: el controlador no lo indica.
-- Si configuraste la regla udev de `packaging/` (véase «Running without administrator rights» en el README), comprueba sin `sudo` que `info disk:ID` abre el disco y que la ventana lo lista; `list --scan` sigue necesitando root. Comprueba también que un disco que no encaja con la regla sigue dando «permiso denegado».
+- Si configuraste la regla udev de `packaging/` (véase [Usarlo sin root](docs/es/COMPILAR.md#usarlo-sin-root-linux)), comprueba sin `sudo` que `info disk:ID` abre el disco y que la ventana lo lista; `list --scan` sigue necesitando root. Comprueba también que un disco que no encaja con la regla sigue dando «permiso denegado».
 - Cambia las opciones de montaje (carpeta, nombres largos, propietario, grupo, máscara, modo de prueba), cierra la ventana y ábrela de nuevo: deben seguir ahí, y «Allow writing» debe empezar desmarcada.
 - Con el modo de prueba activo y algún cambio hecho, abre «Try-out changes...» y prueba «Review changes». Después prueba «Apply to the drive...» sobre una copia de la imagen y comprueba el respaldo. «Discard changes...» debe borrar solo el archivo de cambios.
 - Crea una copia de seguridad marcando «Keep going past parts of the drive that can't be read» sobre un disco sano: no debe quedar marcada como incompleta. Al restaurar una copia incompleta, la ventana debe mostrar el aviso en rojo y no dejar continuar hasta marcar la casilla.
@@ -76,6 +76,7 @@ Todo esto se hace con `new-image` o con una copia de un respaldo, nunca con el �
 Hasta probarlas expresamente con discos físicos de prueba y verificar los resultados en una Xbox 360, evita:
 
 - Formatear particiones de un disco original.
+- Ejecutar `fsck --fix --yes` en un disco escrito con otra herramienta: FATXplorer admite carpetas de más de 4096 entradas, y `--yes` aceptaría recortarlas. Pasa primero `fsck` sin `--fix`.
 - Restaurar una imagen sobre un disco físico.
 - Ejecutar `fsck --fix` directamente sobre el único ejemplar de tus datos, y sobre todo aceptar «Take the folder out instead?» o «End it after the first 4096?» en un disco real: se pierden los nombres de lo que había dentro.
 - Suponer que una operación completada sin error garantiza que la consola reconocerá la unidad.

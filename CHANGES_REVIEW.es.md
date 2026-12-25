@@ -6,6 +6,19 @@ Esta revisión prepara la siguiente candidata del fork, **1.0.0-rc.2**. La etiqu
 
 Esta copia incorpora correcciones y mejoras al código fuente. No significa que se haya certificado el programa para todas las unidades físicas: nada se probó con un disco Xbox 360 real. Sí se ejecutaron, con Rust 1.100 en Linux, `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` y `cargo test --workspace`, y las tres pasan. Está declarado Rust 1.95 como versión mínima porque lo exige egui 0.37.
 
+## Actualización de la documentación (24 de diciembre de 2026)
+
+Solo cambian archivos Markdown; el código no se tocó ni se compiló. Se contrastaron los documentos con el código:
+
+- Los workflows: `ci.yml` compila, pasa Clippy y las pruebas en las seis plataformas, y `fuzz.yml` corre también en pull
+  requests.
+- La guía de la línea de comandos: faltaban `format --compat-flavor`, `version` y los alias; `--cluster-size` y `--label`
+  solo afectan a Content; `new-image --size 5G` se queda corto; `backup` y `restore` cancelados salen con código 1.
+- La comparativa decía que al abrir se acepta cualquier tamaño de clúster: son potencias de 2 de 512 B a 64 KiB.
+- La guía de compilación clonaba el repositorio original en lugar del fork.
+- La comparativa incorpora FATXplorer (desde su información pública) y la posible integración con xdvdfs.
+- 25 de diciembre: se anotan como pendiente las particiones de caché y se documentan los caracteres válidos en una 360.
+
 ## Estado de la lista de trabajo
 
 | punto | estado |
@@ -28,6 +41,8 @@ Esta copia incorpora correcciones y mejoras al código fuente. No significa que 
 | 12. Recuperación al estilo `ddrescue` | parcial: dos pasadas, informe de sectores y tope; faltan fichero de mapa para reanudar, reintentos configurables, lectura inversa y más pasadas |
 | 13. Orden de escritura del volumen con barreras y bloques de 4096 | pendiente |
 | 14. Explorador integrado | explorador hecho (*Browse...*); `fsck --fix`, `get` tolerante, crear carpeta y mover siguen solo en la línea de comandos |
+| 15. Posible integración con [xdvdfs](https://github.com/antangelo/xdvdfs) para discos de juego de Xbox clásico y Xbox 360 | por estudiar; alcance e ideas en la [comparativa](docs/es/COMPARATIVA.md#posible-integración-con-xdvdfs) |
+| 16. Abrir en solo lectura las cachés (`syscache`, `gamecache`) de un disco duro de 360 cuando contengan FATX | pendiente; detalle en la [comparativa](docs/es/COMPARATIVA.md#particiones-de-caché-de-un-disco-duro-de-360) |
 
 ## Correcciones
 
@@ -53,7 +68,7 @@ Esta copia incorpora correcciones y mejoras al código fuente. No significa que 
 
 ## Segunda etapa: comodidad de uso (ventana)
 
-- **Revisar, aplicar y descartar cambios:** el botón «Try-out changes...» abre una ventana con las tres acciones. Ejecutan `diff list`, `diff apply` y `diff discard` de la línea de comandos, por lo que ambas interfaces coinciden. Aplicar pide el respaldo y, para un disco real, escribir su nombre; para una imagen, una casilla.
+- **Revisar, aplicar y descartar cambios:** el botón «Try-out changes...» abre una ventana con las tres acciones. Usan la misma lógica de `fx-core` (`changes.rs`) que `diff list`, `diff apply` y `diff discard`, por lo que ambas interfaces coinciden. Aplicar pide el respaldo y, para un disco real, escribir su nombre; para una imagen, una casilla.
 - **Desmontaje externo:** la ventana mira en cada fotograma si alguien desmontó con `fusermount3 -u` o `umount`; la fila vuelve a «sin montar» y se guarda lo pendiente. En Windows no es posible: el controlador no lo indica.
 - **Preferencias de montaje guardadas:** carpeta, nombres largos, propietario, grupo, máscara y modo de prueba con su archivo se conservan entre ejecuciones (`settings.json`, junto al modo oscuro). «Allow writing» no se guarda a propósito.
 - **Copia tolerante desde la ventana:** casilla en la ventana de respaldo, con el resumen de lo ilegible. Al restaurar una copia incompleta se muestra un aviso y hace falta marcar una casilla.
@@ -89,7 +104,7 @@ Se agregaron pruebas para desbordamiento de offsets, protección de atributos `R
 
 ## Documentación
 
-La documentación se rehízo para reflejar el estado actual: `README.md` es ahora un resumen (qué hace, estado, avisos, inicio rápido) con enlaces a `docs/CLI.md` (todos los comandos y opciones explicados, recetas y archivos que se crean), `docs/GUI.md` (cada botón de la ventana y su equivalente en la CLI), `docs/BUILDING.md` (requisitos por sistema, compilación, instalación, uso sin root en Linux, comprobaciones y problemas habituales). Las páginas `man/freexplorer-rs.1` y `man/freexplorer-rs-gui.1` (nueva) dicen lo mismo en formato de manual y se comprobaron con `groff -ww` sin avisos. `PHYSICAL_DISK_TEST_PLAN.md` incluye ahora las pruebas físicas de 4096, de `fsck --fix` y de `recover`. Todo existe también en español: `README.es.md`, `docs/es/` (`CLI.md`, `GUI.md`, `COMPILAR.md`), `fuzz/README.es.md` y las páginas de manual en `man/es/man1/` (comprobadas con `groff -k -ww`, sin avisos); cada documento enlaza a su otra versión. `docs/es/COMPARATIVA.md` es una tabla comparativa de FATX 1.20 (SourceForge), el freeXplorer-rs original (solo su README público) y esta versión, con lo que FATX tiene y aquí falta (borrados visibles en el montaje, restaurar en el sitio...), lo que documenta cada proyecto como pendiente (el `TODO` de FATX) y una lista de propuestas que no tiene ninguno de los tres; lo que no está documentado se marca como tal en lugar de darlo por inexistente. Lo que dicen las guías se comprobó con el programa compilado (`ls -l`, `info --usage`, `format` con y sin confirmación, `new-image`, enlaces simbólicos en `put`, `get` sin `--force`) y varias correcciones salieron de ahí: por ejemplo que un diseño completo de consola exige al menos 5 GB y que `format` sobre una imagen también pide confirmación.
+La documentación se rehízo para reflejar el estado actual: `README.md` es ahora un resumen (qué hace, estado, avisos, inicio rápido) con enlaces a `docs/CLI.md` (todos los comandos y opciones explicados, recetas y archivos que se crean), `docs/GUI.md` (cada botón de la ventana y su equivalente en la CLI), `docs/BUILDING.md` (requisitos por sistema, compilación, instalación, uso sin root en Linux, comprobaciones y problemas habituales). Las páginas `man/freexplorer-rs.1` y `man/freexplorer-rs-gui.1` (nueva) dicen lo mismo en formato de manual y se comprobaron con `groff -ww` sin avisos. `PHYSICAL_DISK_TEST_PLAN.md` incluye ahora las pruebas físicas de 4096, de `fsck --fix` y de `recover`. Todo existe también en español: `README.es.md`, `docs/es/` (`CLI.md`, `GUI.md`, `COMPILAR.md`), `fuzz/README.es.md` y las páginas de manual en `man/es/man1/` (comprobadas con `groff -k -ww`, sin avisos); cada documento enlaza a su otra versión. `docs/es/COMPARATIVA.md` (y `docs/COMPARISON.md`) compara FATX 1.20 (SourceForge), FATXplorer (desde su información pública), el freeXplorer-rs original y esta versión, con lo que FATX tiene y aquí falta (borrados visibles en el montaje, restaurar en el sitio...), lo que documenta cada proyecto como pendiente (el `TODO` de FATX) y una lista de propuestas que no tiene ninguno de los tres; lo que no está documentado se marca como tal en lugar de darlo por inexistente. Lo que dicen las guías se comprobó con el programa compilado (`ls -l`, `info --usage`, `format` con y sin confirmación, `new-image`, enlaces simbólicos en `put`, `get` sin `--force`) y varias correcciones salieron de ahí: por ejemplo que un diseño completo de consola exige algo más de 5 GiB y que `format` sobre una imagen también pide confirmación.
 
 ## Límites que siguen vigentes
 
@@ -98,7 +113,7 @@ La documentación se rehízo para reflejar el estado actual: `README.md` es ahor
 - `diff apply` advierte que la copia previa debe guardarse en otro disco físico, pero no puede demostrar que el destino elegido pertenezca a un dispositivo diferente en todas las combinaciones de USB, RAID, volúmenes y sistemas de archivos. Compruébalo manualmente. Aplicar no es atómico: tras un corte, vuelve a ejecutarlo con el mismo `.fxdiff` o restaura el respaldo verificado.
 - Un corte de corriente puede dejar dañado lo que se creaba y aún no se había confirmado con un `flush` (por ejemplo una carpeta nueva cuya entrada llegó al disco y su contenido no). Las pruebas simuladas no mostraron daños en lo anterior, pero no sustituyen cortes eléctricos reales, cachés internas de discos ni adaptadores USB.
 - El modo de lectura tolerante recupera el contenido legible, pero no puede reconstruir sectores perdidos, y no cubre errores de directorio o metadatos. Los archivos y respaldos resultantes quedan incompletos y los rangos ilegibles se reemplazan por ceros. Un disco muy dañado puede tardar muchísimo; para eso es mejor una herramienta como `ddrescue`.
-- Windows y macOS: solo se compilaron `fx-core` y `fx-platform`. No se compiló el módulo de montaje (WinFsp, macFUSE) ni lo que depende de él, y nada se ejecutó allí. En Windows no se puede vaciar la caché ni detectar un desmontaje externo.
+- Windows y macOS: solo se compilaron `fx-core` y `fx-platform`. No se compiló el módulo de montaje (WinFsp, macFUSE) ni lo que depende de él, y nada se ejecutó allí (eso vale para aquella revisión local; hoy `ci.yml` está configurado para compilar y probar todo el workspace en las seis plataformas, y el resultado se ve en Actions). En Windows no se puede vaciar la caché ni detectar un desmontaje externo.
 - La ventana se comprobó visualmente solo con X11 en una pantalla virtual, en modo claro.
 - El `.fxdiff` sigue pidiendo el mismo tamaño exacto del disco: un adaptador que recorte el último sector incompleto presentaría otro tamaño y se rechazaría. Un `.fxdiff` creado con esta versión no lo abre la anterior (la identidad cambió), aunque esta sí abre los de la anterior.
 - `fsck --fix` y `recover` solo se probaron con imágenes, con daños simulados y con fuzzing. Sacar una carpeta del árbol pierde los nombres de lo que había dentro: está pensado para imágenes o copias, no para el único ejemplar de los datos.

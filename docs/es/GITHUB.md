@@ -26,17 +26,17 @@ Si prefieres SSH, utiliza la dirección SSH que muestra GitHub. La copia local c
 
 ## 3. Copiar los archivos actualizados dentro del clon
 
-El ZIP de esta actualización contiene los archivos del proyecto, pero no el historial de Git. Extráelo en una carpeta temporal. Después copia el *contenido* de su carpeta `freeXplorer-rs-main` dentro de la carpeta clonada `freeXplorer-rs`, permitiendo sobrescribir archivos.
+Si trabajas a partir de un ZIP, que no trae el historial de Git, extráelo en una carpeta temporal. Después copia el *contenido* de la carpeta extraída dentro de la carpeta clonada `freeXplorer-rs`, permitiendo sobrescribir archivos.
 
 - Copia también los archivos ocultos del proyecto, especialmente `.github/`, `.gitignore` y `.gitattributes`.
 - **No** copies una carpeta `.git` de otro proyecto ni borres la carpeta `.git` que ya existe en tu clon.
 - Conserva la estructura raíz: `Cargo.toml`, `README.md`, `crates/`, `docs/`, `.github/` y las demás carpetas deben quedar directamente dentro de la raíz del repositorio.
-- El árbol recibido también contiene dos archivos de 64 MiB llenos de ceros llamados `crates/fx-cli/test-device:to-4096` y `test-device:to-512`. Las pruebas Rust crean sus dispositivos simulados en memoria y no hacen referencia a esos archivos, por lo que `.gitignore` los excluye de los nuevos commits. Se conservan en el ZIP preparado; no los fuerces con `git add -f` salvo que hayas comprobado que los necesitas.
+- `.gitignore` deja fuera imágenes de disco, sumas `.sha256`, registros y volcados `.bin` (salvo las semillas de fuzzing). No los fuerces con `git add -f` sin comprobar que los necesitas.
 
 En Linux, si tienes instalado `rsync`, puedes copiar el árbol extraído con:
 
 ```sh
-rsync -av --exclude='.git' /ruta/al/extraido/freeXplorer-rs-main/ /ruta/a/freeXplorer-rs/
+rsync -av --exclude='.git' /ruta/a/la-carpeta-extraida/ /ruta/a/freeXplorer-rs/
 ```
 
 Sustituye ambas rutas de ejemplo por las rutas reales. En Windows, utiliza el Explorador de archivos y activa **Elementos ocultos** antes de copiar.
@@ -54,10 +54,10 @@ Revisa la lista. Debería mostrar los archivos añadidos o modificados. Si apare
 Crea una rama de trabajo, confirma los cambios y súbela a tu fork:
 
 ```sh
-git switch -c add-ci-and-bilingual-docs
+git switch -c update-docs
 git add -A
-git commit -m "Add GitHub Actions and bilingual documentation"
-git push -u origin add-ci-and-bilingual-docs
+git commit -m "Update documentation"
+git push -u origin update-docs
 ```
 
 Después abre tu fork en GitHub. GitHub debería ofrecerte crear un pull request desde esa rama hacia la rama principal de tu fork. Revisa los archivos modificados y combina el pull request cuando estés conforme. También puedes confirmar directamente en la rama principal de tu fork, pero trabajar en una rama te permite revisar los cambios primero.
@@ -71,7 +71,7 @@ GitHub no ejecuta los workflows de un fork hasta que GitHub Actions esté habili
 1. Abre tu fork en GitHub y selecciona **Actions**.
 2. Si GitHub pregunta si permites los workflows, elige la opción para habilitarlos.
 3. Abre el workflow **CI**. Se ejecuta al subir cambios, al crear pull requests y manualmente.
-4. Abre **Scheduled fuzzing** y utiliza **Run workflow** para ejecutarlo manualmente por primera vez. Si GitHub indica que el workflow programado está deshabilitado, actívalo también desde la página de ese workflow.
+4. Abre **Fuzzing** y utiliza **Run workflow** para ejecutarlo a mano por primera vez (puedes indicar de 60 a 3600 segundos por objetivo; 600 por defecto). Si GitHub indica que el workflow programado está deshabilitado, actívalo desde su página.
 
 El fuzzing está programado una vez por semana (domingo a las 05:23 UTC). GitHub deshabilita por defecto los workflows programados en los forks públicos, y estos workflows solo se ejecutan desde la rama principal configurada en el repositorio. Comprueba la pestaña Actions en lugar de asumir que la programación ya está activa.
 
@@ -79,10 +79,10 @@ El fuzzing está programado una vez por semana (domingo a las 05:23 UTC). GitHub
 
 | Workflow | Cuándo se ejecuta | Qué hace |
 |---|---|---|
-| `CI` (`ci.yml`) | Push, pull request o ejecución manual | Linux x64: formato, Clippy y pruebas del workspace. Linux ARM64 y Windows x64/ARM64: compilan todo el workspace y los objetivos de prueba. macOS: comprueba `fx_core` y `fx_platform` (no la capa de montaje de macFUSE). |
+| `CI` (`ci.yml`) | Push, pull request o ejecución manual | Linux, Windows y macOS (x86_64 y ARM64): `cargo check`, Clippy, pruebas del workspace y prueba rápida de la línea de comandos. El formato se comprueba solo en Linux x64. |
 | `Coverage` (`coverage.yml`) | Push, pull request o ejecución manual | Linux x64: ejecuta todo el workspace con `cargo llvm-cov` y escribe en la página de la ejecución un resumen (por crate y los archivos con menos cobertura). Sube informes HTML, LCOV, JSON y de texto como artefacto disponible durante 14 días. Poca cobertura indica código que las pruebas no recorren; no prueba por sí sola que haya un defecto. |
-| `Scheduled fuzzing` (`fuzz.yml`) | Cada semana o manualmente | Ejecuta los cuatro objetivos de fuzzing durante una sesión limitada de 60 segundos cada uno. Si falla y existe una entrada que provoca el fallo, la sube como artefacto disponible durante 14 días. |
-| `Release` (`release.yml`) | Al subir una etiqueta `v*` | Compila paquetes para Linux, Windows, macOS Intel y macOS Apple Silicon, calcula sumas SHA-256 y publica una Release de GitHub. Las etiquetas con guion se marcan como versiones preliminares. |
+| `Fuzzing` (`fuzz.yml`) | Pull request que toque `Cargo.toml`, `Cargo.lock`, `crates/fx-core/`, `fuzz/` o el propio workflow; cada semana; o manualmente | Ejecuta los cuatro objetivos con AddressSanitizer: 60 s cada uno en un pull request y 600 s cada semana (a mano, de 60 a 3600). Sube el corpus (7 días) y, si falla, la entrada que lo provoca (30 días). |
+| `Release` (`release.yml`) | Al subir una etiqueta `v*` | Vuelve a validar el código y compila paquetes para Linux, Windows, macOS Intel y macOS Apple Silicon, calcula sumas SHA-256 y publica una Release de GitHub. Las etiquetas con guion se marcan como versiones preliminares. |
 
 Una ejecución en verde significa que esas comprobaciones automatizadas pasaron en el runner de GitHub. **No** demuestra que los controladores de montaje funcionen en tiempo de ejecución ni que formatear, restaurar, reparar u otras operaciones de escritura sean seguras en un disco Xbox físico. Sigue el [plan de pruebas con discos físicos](../../PHYSICAL_DISK_TEST_PLAN.es.md).
 
@@ -157,8 +157,8 @@ release mediante runners de GitHub y publica un archivo por destino:
 | `macos-x86_64` | macOS 15 Intel | Binario CLI y paquete `.app` de la GUI, ejecutable desde Finder, en `.tar.gz` |
 | `macos-aarch64` | macOS 15 Apple Silicon | Binario CLI y paquete `.app` de la GUI, ejecutable desde Finder, en `.tar.gz` |
 
-Cada paquete incluye la licencia, los avisos de terceros, ambos README, la documentación, las páginas de manual y los
-archivos de empaquetado. Linux también incluye el icono de escritorio; macOS incluye un paquete `.app` básico para la GUI,
+Cada paquete incluye la licencia, los avisos de terceros, ambos README, la documentación, las páginas de manual, los
+archivos de empaquetado, el registro de cambios, el plan de pruebas físicas, las capturas y `VERSION.txt`. Linux también incluye el icono de escritorio; macOS incluye un paquete `.app` básico para la GUI,
 con icono y `Info.plist`. Junto a cada archivo se sube otro con su suma de comprobación `.sha256`. Ambas arquitecturas de
 Linux se compilan en Ubuntu 24.04 (glibc 2.39) para compartir una base coherente; las distribuciones Linux con una glibc
 más antigua podrían no ejecutar estos binarios.

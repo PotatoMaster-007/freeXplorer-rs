@@ -16,15 +16,15 @@ Se escribió a partir de la documentación pública del sistema de archivos. No 
 
 - **Navegar y copiar archivos** de un disco, de una imagen, de una memoria USB que preparó la consola, de una unidad de memoria o de un disco de kit de desarrollo: listar, copiar al PC y desde el PC (con comprobación releyendo), crear carpetas, borrar, mover y renombrar.
 - **Montar** una partición como letra de unidad (Windows, con WinFsp) o como carpeta (Linux con FUSE, macOS con macFUSE), de solo lectura o de lectura y escritura, para que cualquier explorador de archivos pueda usarla.
-- **Formatear** un disco como lo hace una consola, o solo su partición de compatibilidad con Xbox 1, y crear imágenes vacías para practicar.
+- **Formatear** un disco como lo hace una consola, o solo su partición de compatibilidad con Xbox 1, ver y cambiar la etiqueta de un volumen, y crear imágenes vacías para practicar.
 - **Hacer y restaurar copias de seguridad** de un disco entero en un solo archivo verificado, incluso de un disco que está fallando: lo que no se puede leer se guarda como ceros, se informa, y la copia queda marcada como incompleta.
 - **Probar los cambios antes.** Cada escritura puede ir a un archivo de cambios aparte en vez de al disco, para revisarlo, aplicarlo detrás de una copia verificada o tirarlo. El archivo sirve para el mismo disco por otro puerto o adaptador, con sectores de 512 o de 4096 bytes.
 - **Comprobar y reparar** un volumen (`fsck`): cadenas que dan vueltas o terminan en clústeres libres, tamaños incorrectos, clústeres compartidos, carpetas que no se pueden leer y clústeres que no son de nadie, que se guardan como archivos en `lost_found` y no se tiran. Cada reparación se pregunta antes.
 - **Buscar archivos borrados** (`recover`), decir lo seguro que está de cada uno, copiar fuera lo que se puede leer o devolverlo a su sitio (`--restore`). Buscar y copiar fuera nunca escriben en el disco.
 - **Sacar archivos de un volumen dañado** con `get`, incluso saltando las partes que no se pueden leer.
 
-La ventana tiene las siete primeras, con dos límites: comprueba los volúmenes pero no los repara, y su explorador copia y
-borra pero no crea carpetas, mueve ni renombra. [La línea de comandos](docs/es/CLI.md) las tiene todas.
+La ventana tiene las siete primeras, con algunos límites: comprueba los volúmenes pero no los repara, su explorador copia y
+borra pero no crea carpetas, mueve ni renombra, y no crea imágenes vacías. [La línea de comandos](docs/es/CLI.md) las tiene todas.
 
 ## Documentación
 
@@ -33,7 +33,7 @@ borra pero no crea carpetas, mueve ni renombra. [La línea de comandos](docs/es/
 | [docs/es/GUI.md](docs/es/GUI.md) | la ventana: qué hace cada botón, con el comando al que corresponde |
 | [docs/es/CLI.md](docs/es/CLI.md) | la línea de comandos: cada comando y opción explicados, recetas y los archivos que crea |
 | [docs/es/COMPILAR.md](docs/es/COMPILAR.md) | qué necesitas, cómo compilar, instalar, usar sin root en Linux, comprobar tu compilación, GitHub Actions y resolver problemas |
-| [docs/COMPARISON.md](docs/COMPARISON.md) y [docs/es/COMPARATIVA.md](docs/es/COMPARATIVA.md) | comparación con FATX y el freeXplorer-rs original, en inglés y español |
+| [docs/COMPARISON.md](docs/COMPARISON.md) y [docs/es/COMPARATIVA.md](docs/es/COMPARATIVA.md) | comparación con FATX, FATXplorer y el freeXplorer-rs original, en inglés y español |
 | [docs/GITHUB.md](docs/GITHUB.md) y [docs/es/GITHUB.md](docs/es/GITHUB.md) | cómo trabajar con el fork, activar Actions, sincronizar upstream y publicar releases |
 | `man freexplorer-rs`, `man freexplorer-rs-gui` | lo mismo como páginas de manual ([man/](man/), en español en [man/es/](man/es/)) |
 | [fuzz/README.es.md](fuzz/README.es.md) | los objetivos de fuzzing |
@@ -42,13 +42,13 @@ borra pero no crea carpetas, mueve ni renombra. [La línea de comandos](docs/es/
 
 ## GitHub Actions y publicaciones
 
-El fork incluye cuatro workflows: `ci.yml` comprueba formato, Clippy y pruebas en Linux x86_64, y compila el workspace en Linux ARM64 y Windows x86_64/ARM64; el trabajo de macOS comprueba los crates del núcleo y la plataforma. `coverage.yml` ejecuta las pruebas con `cargo llvm-cov` en Linux x86_64 y sube informes HTML, LCOV, JSON y de texto. `fuzz.yml` ejecuta semanalmente o bajo demanda cuatro objetivos de fuzzing con tiempo limitado. `release.yml` genera seis paquetes descargables de CLI/GUI al subir una etiqueta `v*`: Linux x86_64/ARM64, Windows x86_64/ARM64 y macOS Intel/Apple Silicon. Cada archivo incluye su suma SHA-256. Una etiqueta con guion, como `v1.0.0-rc.2`, se publica como pre-release.
+El fork incluye cuatro workflows: `ci.yml` compila, pasa Clippy y ejecuta las pruebas en Linux x86_64/ARM64, Windows x86_64/ARM64 y macOS Intel/Apple Silicon, con una prueba rápida de la línea de comandos en cada uno (el formato solo se comprueba en Linux x86_64). `coverage.yml` ejecuta las pruebas con `cargo llvm-cov` en Linux x86_64 y sube informes HTML, LCOV, JSON y de texto. `fuzz.yml` ejecuta cuatro objetivos de fuzzing con tiempo limitado: en los pull request que tocan el núcleo o los objetivos, una vez por semana y bajo demanda. `release.yml` vuelve a validar el código y genera seis paquetes descargables de CLI/GUI al subir una etiqueta `v*`: Linux x86_64/ARM64, Windows x86_64/ARM64 y macOS Intel/Apple Silicon. Cada archivo incluye su suma SHA-256. Una etiqueta con guion, como `v1.0.0-rc.2`, se publica como pre-release.
 
 Los dos paquetes de Linux usan Ubuntu 24.04 (glibc 2.39), por lo que podrían no funcionar en distribuciones con una glibc anterior. Las compilaciones de macOS no están firmadas ni notarizadas; los ejecutables de Windows no tienen firma Authenticode. Compilar correctamente no demuestra que el montaje ni las operaciones con discos físicos funcionen en todas las plataformas. Consulta [docs/es/COMPILAR.md](docs/es/COMPILAR.md#github-actions) y [docs/es/GITHUB.md](docs/es/GITHUB.md).
 
 ## Dónde está
 
-Todavía en construcción. En Windows funcionan la ventana y la herramienta de línea de comandos. Linux también funciona, probado en Ubuntu bajo WSL2. macOS no se ha ejecutado nunca.
+Todavía en construcción. En Windows funcionan la ventana y la herramienta de línea de comandos. Linux también funciona, probado en Ubuntu bajo WSL2. macOS no se ha probado nunca a mano; la CI está configurada para compilarlo y ejecutar allí las pruebas automáticas.
 
 | | Windows | Linux | macOS |
 |---|---|---|---|
@@ -61,9 +61,9 @@ En Linux formateé, escribí, hice copia de seguridad y restauré un disco virtu
 
 El botón Install driver se probó en Ubuntu, donde instaló FUSE 3 con apt. Los comandos de dnf, pacman y zypper y la página de descarga de macOS están escritos pero no se han ejecutado.
 
-«Escrito, sin ejecutar» significa que compila para ese sistema y que la parte que lee la salida de `diskutil` de macOS está probada con muestras guardadas, pero no he podido ejecutar nada en un Mac todavía. Trátalo como no probado hasta que eso cambie.
+«Escrito, sin ejecutar» significa que compila para ese sistema y que la parte que lee la salida de `diskutil` de macOS está probada con muestras guardadas, pero no he podido usar el programa en un Mac todavía. Trátalo como no probado hasta que eso cambie.
 
-**Probado sin hardware real.** Las pruebas automáticas (más de quinientas, ejecutadas en Linux) usan archivos de imagen y unidades simuladas, incluidas unas que fallan al leer, que pierden la corriente a mitad de una escritura y que solo aceptan accesos de sectores de 4096 bytes. `fsck --fix` se ejecuta contra miles de volúmenes dañados al azar, y los lectores de lo que viene de un disco, de un archivo de cambios o del archivo de preferencias se someten a fuzzing. Nada de eso sustituye probarlo con un disco real: [PHYSICAL_DISK_TEST_PLAN.md](PHYSICAL_DISK_TEST_PLAN.md) lista lo que falta por probar.
+**Probado sin hardware real.** Las pruebas automáticas (más de quinientas; las cifras que se citan se obtuvieron en Linux) usan archivos de imagen y unidades simuladas, incluidas unas que fallan al leer, que pierden la corriente a mitad de una escritura y que solo aceptan accesos de sectores de 4096 bytes. `fsck --fix` se ejecuta contra miles de volúmenes dañados al azar, y los lectores de lo que viene de un disco, de un archivo de cambios o del archivo de preferencias se someten a fuzzing. Nada de eso sustituye probarlo con un disco real: [PHYSICAL_DISK_TEST_PLAN.md](PHYSICAL_DISK_TEST_PLAN.md) lista lo que falta por probar.
 
 ## Ojo
 
@@ -88,7 +88,7 @@ freexplorer-rs recover practica.img content --extract ~/recuperado
 freexplorer-rs backup disk:sdb ~/xbox.img --tolerate-read-errors
 ```
 
-Para practicar sin arriesgar nada: `freexplorer-rs new-image practica.img --size 8G` y luego `format practica.img --all`. Y para ensayar una escritura en un disco real, añade `--diff prueba.fxdiff` al comando y mira [Probar las cosas antes](docs/es/CLI.md#probar-las-cosas-antes).
+Para practicar sin arriesgar nada: `freexplorer-rs new-image practica.img --size 8G`. La imagen ya queda formateada; `format practica.img --all` sirve para ensayar el formateo. Y para ensayar una escritura en un disco real, añade `--diff prueba.fxdiff` al comando y mira [Probar las cosas antes](docs/es/CLI.md#probar-las-cosas-antes).
 
 ## Qué necesitas
 
@@ -109,7 +109,7 @@ Para compilarlo tú mismo necesitas [Rust](https://rustup.rs) 1.95 o más recien
 
 ## Sin relación
 
-freeXplorer-rs no tiene nada que ver con FATXplorer ni con su autor, ni con Microsoft. Xbox y Xbox 360 son marcas registradas de Microsoft.
+freeXplorer-rs no tiene nada que ver con FATXplorer ni con su autor, ni con el proyecto xdvdfs, ni con Microsoft. Lo que la [comparativa](docs/es/COMPARATIVA.md) dice de FATXplorer sale solo de sus páginas públicas. Xbox y Xbox 360 son marcas registradas de Microsoft.
 
 ## Licencia
 

@@ -26,17 +26,17 @@ If you prefer SSH, use the SSH URL shown by GitHub instead. The clone contains a
 
 ## 3. Copy the updated project files into the clone
 
-The ZIP supplied for this update contains the project files but not the Git history. Extract it to a separate temporary folder. Then copy the *contents* of its `freeXplorer-rs-main` folder into the cloned `freeXplorer-rs` folder, allowing files to be overwritten.
+If you work from a ZIP, which carries no Git history, extract it to a separate temporary folder. Then copy the *contents* of the extracted folder into the cloned `freeXplorer-rs` folder, allowing files to be overwritten.
 
 - Copy hidden project files too, especially `.github/`, `.gitignore` and `.gitattributes`.
 - Do **not** copy a `.git` directory from another project, and do not delete the `.git` directory already in your clone.
 - Keep the clone's root layout: `Cargo.toml`, `README.md`, `crates/`, `docs/`, `.github/`, and the other project folders should be directly inside the repository root.
-- The supplied working tree also contains two 64 MiB zero-filled files named `crates/fx-cli/test-device:to-4096` and `test-device:to-512`. The Rust tests create their simulated sector devices in memory and do not refer to these files, so `.gitignore` excludes them from new commits. They are left on disk in the prepared archive; do not force-add them unless you have verified that you need them.
+- `.gitignore` leaves out disk images, `.sha256` checksums, logs and `.bin` dumps (except the fuzz seeds). Do not force-add them unless you have checked that you need them.
 
 On Linux, if `rsync` is installed, you can copy the extracted tree with:
 
 ```sh
-rsync -av --exclude='.git' /path/to/extracted/freeXplorer-rs-main/ /path/to/freeXplorer-rs/
+rsync -av --exclude='.git' /path/to/extracted-folder/ /path/to/freeXplorer-rs/
 ```
 
 Replace both example paths with your real paths. On Windows, use File Explorer and make sure **Hidden items** are visible before copying the files.
@@ -54,10 +54,10 @@ Review the list. It should show the files that were added or changed. If it show
 Create a working branch, commit the changes and push it to your fork:
 
 ```sh
-git switch -c add-ci-and-bilingual-docs
+git switch -c update-docs
 git add -A
-git commit -m "Add GitHub Actions and bilingual documentation"
-git push -u origin add-ci-and-bilingual-docs
+git commit -m "Update documentation"
+git push -u origin update-docs
 ```
 
 Then open your fork on GitHub. GitHub should offer to create a pull request from this branch into your fork's default branch. Review the changed files and merge that pull request when you are happy with it. You can also commit directly to your fork's default branch, but using a branch gives you a chance to review the changes first.
@@ -71,7 +71,7 @@ GitHub does not run workflows in a fork until GitHub Actions has been enabled fo
 1. Open your fork on GitHub and select **Actions**.
 2. If GitHub asks whether to allow workflows, choose the option to enable them.
 3. Open the **CI** workflow. It runs on pushes, pull requests and manual dispatches.
-4. Open **Scheduled fuzzing** and use **Run workflow** for an initial manual run. If GitHub shows that the scheduled workflow is disabled, enable it from that workflow page as well.
+4. Open **Fuzzing** and use **Run workflow** for an initial manual run (you can give 60 to 3600 seconds per target; 600 by default). If GitHub shows that the scheduled workflow is disabled, enable it from that workflow page.
 
 The fuzzing schedule is once a week (Sunday at 05:23 UTC). Scheduled workflows in public forks are disabled by GitHub by default, and scheduled workflows only run from the repository's default branch. Check the Actions page rather than assuming that the schedule is active.
 
@@ -79,10 +79,10 @@ The fuzzing schedule is once a week (Sunday at 05:23 UTC). Scheduled workflows i
 
 | Workflow | When it runs | What it does |
 |---|---|---|
-| `CI` (`ci.yml`) | Push, pull request, or manual run | Linux x64: formatting, Clippy and workspace tests. Linux ARM64 and Windows x64/ARM64: compile the full workspace and test targets. macOS: check `fx_core` and `fx_platform` (not the macFUSE mount layer). |
+| `CI` (`ci.yml`) | Push, pull request, or manual run | Linux, Windows and macOS (x86_64 and ARM64): `cargo check`, Clippy, workspace tests and a command-line smoke test. Formatting is checked on Linux x64 only. |
 | `Coverage` (`coverage.yml`) | Push, pull request, or manual run | Linux x64: runs the whole workspace under `cargo llvm-cov` and writes a summary (per crate and the files with the lowest coverage) to the run page. HTML, LCOV, JSON and text reports are uploaded as a 14-day artifact. Low coverage shows code the tests don't run; it is not proof of a defect. |
-| `Scheduled fuzzing` (`fuzz.yml`) | Weekly, or manually | Runs the four fuzz targets for a bounded 60-second session each. If a run fails and a crash input exists, it uploads that input as a 14-day artifact. |
-| `Release` (`release.yml`) | Push a `v*` tag | Builds Linux, Windows, macOS Intel and macOS Apple silicon packages, calculates SHA-256 checksums and publishes a GitHub Release. Tags with a hyphen are marked as pre-releases. |
+| `Fuzzing` (`fuzz.yml`) | Pull request touching `Cargo.toml`, `Cargo.lock`, `crates/fx-core/`, `fuzz/` or the workflow itself; weekly; or manually | Runs the four targets with AddressSanitizer: 60 s each on a pull request and 600 s weekly (60 to 3600 by hand). Uploads the corpus (7 days) and, on failure, the input that causes it (30 days). |
+| `Release` (`release.yml`) | Push a `v*` tag | Validates the code again, builds Linux, Windows, macOS Intel and macOS Apple silicon packages, calculates SHA-256 checksums and publishes a GitHub Release. Tags with a hyphen are marked as pre-releases. |
 
 A green run means those automated checks passed on their GitHub runner. It does **not** prove that mounting drivers work at runtime or that formatting, restoring, repair and other write operations are safe on a physical Xbox drive. Continue to follow the [physical-drive test plan](../PHYSICAL_DISK_TEST_PLAN.md).
 
@@ -156,8 +156,8 @@ GitHub-hosted runners and publishes one archive per target:
 | `macos-x86_64` | macOS 15 Intel | CLI binary and Finder-launchable `.app` bundle in a `.tar.gz` archive |
 | `macos-aarch64` | macOS 15 Apple silicon | CLI binary and Finder-launchable `.app` bundle in a `.tar.gz` archive |
 
-Each archive includes the license, third-party notices, both README languages, documentation, manual pages and packaging
-files. Linux also includes the desktop icon; macOS includes a basic `.app` bundle for the GUI, with an icon and `Info.plist`. A `.sha256` checksum file is uploaded alongside each archive. Both Linux architectures are built on Ubuntu 24.04 (glibc 2.39) so
+Each archive includes the license, third-party notices, both README languages, documentation, the change log, the physical-drive test plan, screenshots, `VERSION.txt`, manual pages and
+packaging files. Linux also includes the desktop icon; macOS includes a basic `.app` bundle for the GUI, with an icon and `Info.plist`. A `.sha256` checksum file is uploaded alongside each archive. Both Linux architectures are built on Ubuntu 24.04 (glibc 2.39) so
 that they share a consistent baseline; Linux distributions with an older glibc may not run these binaries.
 
 A tag containing a hyphen, such as `v1.0.0-rc.2`, is automatically published as a **pre-release**. A tag such as

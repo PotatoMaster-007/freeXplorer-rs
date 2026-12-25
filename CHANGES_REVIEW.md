@@ -4,6 +4,19 @@
 
 This fork's next release candidate is **1.0.0-rc.2**. The previously published `v1.0.0-rc.1` tag must remain unchanged; this revision therefore uses a new candidate number. This copy includes source-code fixes and improvements. It does not certify the program for every physical drive: no Xbox 360 disk was tested as part of this review. The project reports that, on Linux with Rust 1.100, `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --workspace` all passed. Rust 1.95 is the declared minimum because egui 0.37 requires it.
 
+## Documentation update (December 24, 2026)
+
+Only Markdown files changed; the code was neither touched nor built. The documents were checked against the code:
+
+- Workflows: `ci.yml` checks, lints and tests on all six platforms, and `fuzz.yml` also runs on pull requests.
+- Command-line guide: `format --compat-flavor`, `version` and the aliases were missing; `--cluster-size` and `--label`
+  affect Content only; `new-image --size 5G` is too small; a cancelled `backup` or `restore` exits with code 1.
+- The comparison said any cluster size is accepted on opening: it is powers of two from 512 B to 64 KiB.
+- The build guide cloned the original repository instead of the fork.
+- Work-list items 8 and 14 were shown as pending here but are done.
+- The comparison now covers FATXplorer (from its public information) and the possible xdvdfs integration.
+- December 25: the cache partitions are noted as pending and the characters valid on a 360 are documented.
+
 ## Work-list status
 
 | item | status |
@@ -19,13 +32,15 @@ This fork's next release candidate is **1.0.0-rc.2**. The previously published `
 | 6. `diff undo` | pending |
 | 7. `cargo-fuzz` fuzzing | done (four targets); one real bug was found and fixed |
 | Reduce Windows `unsafe` surface | done: high-level Win32, Registry, DLL-loading and UAC operations use safe wrappers; 10 explicit FFI `unsafe` expressions remain in three Windows-specific areas |
-| 8. Typed `fx-core` API for review, apply and discard | pending |
+| 8. Typed `fx-core` API for review, apply and discard | done: `fx-core/src/changes.rs` and `transfer.rs`; the GUI no longer reads command-line text |
 | 9. Privilege helper (`polkit`/`pkexec`) for the GUI | pending (group access and the udev rule cover the underlying need) |
 | 10. Functional `fsck --fix` | done: chains, sizes, shared clusters, orphans moved to `lost_found`, and unreadable folders (mark entries, truncate at 4096, or remove the folder with a note); random-damage tests included |
 | 11. Faster `diff list` | pending (currently reads and hashes all files in both versions) |
 | 12. `ddrescue`-style recovery | partial: two passes, sector report and limit; a resumable map file, configurable retries, reverse reading and more passes are still missing |
 | 13. Volume write ordering with barriers and 4096-byte blocks | pending |
-| 14. Integrated file browser | pending |
+| 14. Integrated file browser | browser done (*Browse...*); `fsck --fix`, tolerant `get`, new folder and move remain command-line only |
+| 15. Possible [xdvdfs](https://github.com/antangelo/xdvdfs) integration for original Xbox and Xbox 360 game discs | to be studied; scope and ideas in the [comparison](docs/COMPARISON.md#possible-xdvdfs-integration) |
+| 16. Open the caches (`syscache`, `gamecache`) of a 360 hard drive read-only when they hold FATX | pending; details in the [comparison](docs/COMPARISON.md#cache-partitions-of-a-360-hard-drive) |
 
 ## Fixes
 
@@ -50,7 +65,7 @@ This fork's next release candidate is **1.0.0-rc.2**. The previously published `
 
 ## Stage two: GUI usability
 
-- **Review, apply and discard changes:** the “Try-out changes...” button opens a window with all three actions. They run the CLI's `diff list`, `diff apply` and `diff discard`, keeping both interfaces consistent. Applying asks for the backup location and, for a physical disk, requires typing its name; for an image, it uses a checkbox.
+- **Review, apply and discard changes:** the “Try-out changes...” button opens a window with all three actions. They use the same `fx-core` logic (`changes.rs`) as `diff list`, `diff apply` and `diff discard`, keeping both interfaces consistent. Applying asks for the backup location and, for a physical disk, requires typing its name; for an image, it uses a checkbox.
 - **External unmount detection:** on every frame, the GUI checks whether a user unmounted with `fusermount3 -u` or `umount`; the row returns to “not mounted” and pending state is saved. This is not possible on Windows because the driver does not report it.
 - **Saved mount preferences:** mount folder, long names, owner, group, mask and the try-out mode/file are retained between runs (`settings.json`, alongside dark mode). “Allow writing” is deliberately not saved.
 - **Tolerant backup in the GUI:** a checkbox in the backup window displays a summary of unreadable areas. Restoring an incomplete backup shows a warning and requires an explicit checkbox.
@@ -86,7 +101,7 @@ Tests were added for offset overflow, `READ_ONLY` attribute protection, orphan r
 
 ## Documentation
 
-The documentation was rewritten to reflect the current state. `README.md` is now a summary (features, status, warnings and quick start) linking to `docs/CLI.md` (all commands and options, recipes and generated files), `docs/GUI.md` (each GUI button and its CLI equivalent) and `docs/BUILDING.md` (per-system requirements, building, installation, running without root on Linux, checks and common problems). The `man/freexplorer-rs.1` and new `man/freexplorer-rs-gui.1` pages describe the same behavior as manual pages and were checked with `groff -ww` without warnings. `PHYSICAL_DISK_TEST_PLAN.md` now includes physical tests for 4096-byte sectors, `fsck --fix` and `recover`. Everything is also available in Spanish: `README.es.md`, `docs/es/` (`CLI.md`, `GUI.md`, `COMPILAR.md`), `fuzz/README.es.md` and manual pages under `man/es/man1/` (checked with `groff -k -ww` without warnings); each document links to its counterpart. `docs/es/COMPARATIVA.md` compares FATX 1.20 (SourceForge), the original freeXplorer-rs (based only on its public README) and this version. It covers features FATX has that are missing here (deleted files visible in the mount, in-place restore, etc.), each project's documented TODO items (FATX's `TODO`) and suggestions missing from all three; undocumented items are marked as unknown rather than assumed absent. The guides were checked against the compiled program (`ls -l`, `info --usage`, `format` with and without confirmation, `new-image`, symbolic links in `put`, and `get` without `--force`), which led to several corrections: for example, a complete console layout requires at least 5 GB and `format` on an image also asks for confirmation.
+The documentation was rewritten to reflect the current state. `README.md` is now a summary (features, status, warnings and quick start) linking to `docs/CLI.md` (all commands and options, recipes and generated files), `docs/GUI.md` (each GUI button and its CLI equivalent) and `docs/BUILDING.md` (per-system requirements, building, installation, running without root on Linux, checks and common problems). The `man/freexplorer-rs.1` and new `man/freexplorer-rs-gui.1` pages describe the same behavior as manual pages and were checked with `groff -ww` without warnings. `PHYSICAL_DISK_TEST_PLAN.md` now includes physical tests for 4096-byte sectors, `fsck --fix` and `recover`. Everything is also available in Spanish: `README.es.md`, `docs/es/` (`CLI.md`, `GUI.md`, `COMPILAR.md`), `fuzz/README.es.md` and manual pages under `man/es/man1/` (checked with `groff -k -ww` without warnings); each document links to its counterpart. `docs/COMPARISON.md` (and `docs/es/COMPARATIVA.md`) compares FATX 1.20 (SourceForge), FATXplorer (from its public information), the original freeXplorer-rs and this version. It covers features FATX has that are missing here (deleted files visible in the mount, in-place restore, etc.), each project's documented TODO items (FATX's `TODO`) and suggestions missing from all three; undocumented items are marked as unknown rather than assumed absent. The guides were checked against the compiled program (`ls -l`, `info --usage`, `format` with and without confirmation, `new-image`, symbolic links in `put`, and `get` without `--force`), which led to several corrections: for example, a complete console layout requires a little over 5 GiB and `format` on an image also asks for confirmation.
 
 ## Remaining limitations
 
@@ -95,7 +110,7 @@ The documentation was rewritten to reflect the current state. `README.md` is now
 - `diff apply` warns that the backup must be stored on another physical disk, but cannot prove that the chosen destination belongs to a different device across every USB, RAID, volume and filesystem combination. Check this manually. Application is not atomic: after a power loss, rerun it with the same `.fxdiff` or restore the verified backup.
 - A power loss can damage data that was being created but had not yet been confirmed with a `flush` (for example, a new folder whose directory entry reached the disk but whose contents did not). Simulated tests showed no damage to earlier confirmed data, but they do not replace real power cuts, internal disk caches or USB adapters.
 - Tolerant reading recovers readable content but cannot reconstruct lost sectors and does not cover directory or metadata errors. Resulting files and backups are incomplete, and unreadable ranges are replaced with zeros. A severely damaged disk can take a very long time; a tool such as `ddrescue` is more suitable for that case.
-- Windows and macOS: only `fx-core` and `fx-platform` were compiled in the source review described here. The mount layer (WinFsp, macFUSE) and programs depending on it were not compiled there, and nothing was run there. Windows cannot drop the cache or detect an external unmount.
+- Windows and macOS: only `fx-core` and `fx-platform` were compiled in the source review described here. The mount layer (WinFsp, macFUSE) and programs depending on it were not compiled there, and nothing was run there (that applies to that local review; today `ci.yml` is set up to build and test the whole workspace on all six platforms, and Actions shows the result). Windows cannot drop the cache or detect an external unmount.
 - The GUI was visually checked only with X11 on a virtual display, in light mode.
 - `.fxdiff` still requires the exact same disk size: an adapter that truncates the final incomplete sector reports a different size and is rejected. A `.fxdiff` created by this version is not opened by the previous version (identity changed), although this version opens files from the previous one.
 - `fsck --fix` and `recover` were tested only with images, simulated damage and fuzzing. Removing a folder from the tree loses its original names; this is intended for images or copies, not the only copy of the data.

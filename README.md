@@ -16,15 +16,15 @@ It was written from public documentation of the file system. No code from any ot
 
 - **Browse and copy files** on a drive, an image of one, a USB stick a console set up, a memory unit or a devkit drive: list, copy to and from the PC (with a read-back check), make folders, delete, move and rename.
 - **Mount** a partition as a drive letter (Windows, with WinFsp) or a folder (Linux with FUSE, macOS with macFUSE), read-only or read/write, so any file manager can use it.
-- **Format** a drive the way a console does, or just its Xbox 1 compatibility partition, and make empty images to practise on.
+- **Format** a drive the way a console does, or just its Xbox 1 compatibility partition, view and change a volume label, and make empty images to practise on.
 - **Back up and restore** a whole drive to one verified file, including a failing drive: what can't be read is saved as zeros, reported, and the backup is marked incomplete.
 - **Try changes out first.** Every write can go to a separate changes file instead of the drive, to look through, apply behind a verified backup, or throw away. The file fits the same drive through another port or adapter, with 512- or 4096-byte sectors.
 - **Check and repair** a volume (`fsck`): chains that loop or run into free clusters, wrong sizes, shared clusters, folders that can't be read, and clusters that belong to nothing, which are kept as files in `lost_found` and not thrown away. Every repair is asked about first.
 - **Find deleted files** (`recover`), say how sure it is of each one, copy out what can be read, or put it back where it was (`--restore`). Looking and copying out never write to the drive.
 - **Copy files off a damaged volume** with `get`, including past parts that can't be read.
 
-The window has the first seven, with two limits: it checks volumes but doesn't repair them, and its explorer copies and
-deletes but doesn't make folders, move or rename. [The command line](docs/CLI.md) has all of them.
+The window has the first seven, with some limits: it checks volumes but doesn't repair them, its explorer copies and
+deletes but doesn't make folders, move or rename, and it doesn't make empty images. [The command line](docs/CLI.md) has all of them.
 
 ## Documentation
 
@@ -34,7 +34,7 @@ deletes but doesn't make folders, move or rename. [The command line](docs/CLI.md
 | [docs/CLI.md](docs/CLI.md) | the command line: every command and option explained, recipes, and the files it makes |
 | [README.es.md](README.es.md) and `docs/es/` | all of this in Spanish |
 | [docs/BUILDING.md](docs/BUILDING.md) | what you need, how to build, install, run without root on Linux, check your build, GitHub Actions and troubleshooting |
-| [docs/COMPARISON.md](docs/COMPARISON.md) and [docs/es/COMPARATIVA.md](docs/es/COMPARATIVA.md) | comparison with FATX and the original freeXplorer-rs, in English and Spanish |
+| [docs/COMPARISON.md](docs/COMPARISON.md) and [docs/es/COMPARATIVA.md](docs/es/COMPARATIVA.md) | comparison with FATX, FATXplorer and the original freeXplorer-rs, in English and Spanish |
 | [docs/GITHUB.md](docs/GITHUB.md) and [docs/es/GITHUB.md](docs/es/GITHUB.md) | how to work with the fork, enable Actions, sync upstream and publish releases |
 | `man freexplorer-rs`, `man freexplorer-rs-gui` | the same as manual pages ([man/](man/), in Spanish in [man/es/](man/es/)) |
 | [fuzz/README.md](fuzz/README.md) | the fuzz targets |
@@ -43,13 +43,13 @@ deletes but doesn't make folders, move or rename. [The command line](docs/CLI.md
 
 ## GitHub Actions and releases
 
-The fork includes four workflows: `ci.yml` checks formatting, Clippy and tests on Linux x86_64, and compiles the workspace on Linux ARM64 and Windows x86_64/ARM64; the macOS job checks the core and platform crates. `coverage.yml` runs the tests under `cargo llvm-cov` on Linux x86_64 and uploads HTML, LCOV, JSON and text reports. `fuzz.yml` runs four bounded fuzz targets weekly or on demand. `release.yml` builds six downloadable CLI/GUI bundles when a `v*` tag is pushed: Linux x86_64/ARM64, Windows x86_64/ARM64, and macOS Intel/Apple silicon. Each archive has a SHA-256 file. A hyphenated tag such as `v1.0.0-rc.2` is published as a pre-release.
+The fork includes four workflows: `ci.yml` checks, lints (Clippy) and tests the workspace on Linux x86_64/ARM64, Windows x86_64/ARM64 and macOS Intel/Apple silicon, with a command-line smoke test on each (formatting is checked on Linux x86_64 only). `coverage.yml` runs the tests under `cargo llvm-cov` on Linux x86_64 and uploads HTML, LCOV, JSON and text reports. `fuzz.yml` runs four bounded fuzz targets: on pull requests that touch the core or the targets, weekly and on demand. `release.yml` validates the code again and builds six downloadable CLI/GUI bundles when a `v*` tag is pushed: Linux x86_64/ARM64, Windows x86_64/ARM64, and macOS Intel/Apple silicon. Each archive has a SHA-256 file. A hyphenated tag such as `v1.0.0-rc.2` is published as a pre-release.
 
 Both Linux bundles use Ubuntu 24.04 (glibc 2.39), so they may not run on distributions with older glibc. macOS builds are not signed or notarized; Windows binaries are not Authenticode-signed. Successful compilation does not prove that mounting or physical-drive operations work on every platform. See [docs/BUILDING.md](docs/BUILDING.md#github-actions) and [docs/GITHUB.md](docs/GITHUB.md).
 
 ## Where it is
 
-Still being built. On Windows the window and the command line tool work. Linux works too, tried on Ubuntu under WSL2. macOS hasn't been run at all.
+Still being built. On Windows the window and the command line tool work. Linux works too, tried on Ubuntu under WSL2. macOS hasn't been tried by hand; CI is set up to compile it and run the automated tests there.
 
 | | Windows | Linux | macOS |
 |---|---|---|---|
@@ -62,9 +62,9 @@ On Linux I formatted, wrote to, backed up and restored a virtual disk through it
 
 The Install driver button was tried on Ubuntu, where it installed FUSE 3 with apt. The dnf, pacman and zypper commands and the macOS download page are written but haven't been run.
 
-"Written, not run yet" means it compiles for that system and the part that reads macOS `diskutil` output is tested on saved samples, but I haven't been able to run any of it on a Mac yet. Treat it as untested until that changes.
+"Written, not run yet" means it compiles for that system and the part that reads macOS `diskutil` output is tested on saved samples, but I haven't been able to use the program on a Mac yet. Treat it as untested until that changes.
 
-**Tested without real hardware.** The automated tests (more than 500, run on Linux) use image files and simulated drives, including ones that fail reads, lose power half way through a write, and only take 4096-byte-sector accesses. `fsck --fix` is run against thousands of volumes damaged at random, and the readers of what comes from a drive, a changes file or the settings file are fuzzed. None of that replaces trying it on a real drive: [PHYSICAL_DISK_TEST_PLAN.md](PHYSICAL_DISK_TEST_PLAN.md) lists what is still to be tried.
+**Tested without real hardware.** The automated tests (more than 500; the figures quoted were obtained on Linux) use image files and simulated drives, including ones that fail reads, lose power half way through a write, and only take 4096-byte-sector accesses. `fsck --fix` is run against thousands of volumes damaged at random, and the readers of what comes from a drive, a changes file or the settings file are fuzzed. None of that replaces trying it on a real drive: [PHYSICAL_DISK_TEST_PLAN.md](PHYSICAL_DISK_TEST_PLAN.md) lists what is still to be tried.
 
 ## Heads up
 
@@ -89,7 +89,7 @@ freexplorer-rs recover practice.img content --extract ~/recovered
 freexplorer-rs backup disk:sdb ~/xbox.img --tolerate-read-errors
 ```
 
-To practise without risking anything: `freexplorer-rs new-image practice.img --size 8G`, then `format practice.img --all`. And to rehearse a write on a real drive, add `--diff try.fxdiff` to the command and see [Trying things out first](docs/CLI.md#trying-things-out-first).
+To practise without risking anything: `freexplorer-rs new-image practice.img --size 8G`. The image comes out already formatted; `format practice.img --all` is there to rehearse formatting. And to rehearse a write on a real drive, add `--diff try.fxdiff` to the command and see [Trying things out first](docs/CLI.md#trying-things-out-first).
 
 ## What you need
 
@@ -110,7 +110,7 @@ To build it yourself you need [Rust](https://rustup.rs) 1.95 or newer: see [docs
 
 ## Not affiliated
 
-freeXplorer-rs has nothing to do with FATXplorer or its author, or with Microsoft. Xbox and Xbox 360 are trademarks of Microsoft.
+freeXplorer-rs has nothing to do with FATXplorer or its author, the xdvdfs project, or Microsoft. What the [comparison](docs/COMPARISON.md) says about FATXplorer comes only from its public pages. Xbox and Xbox 360 are trademarks of Microsoft.
 
 ## License
 

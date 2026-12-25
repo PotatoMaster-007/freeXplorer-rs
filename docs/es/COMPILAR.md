@@ -18,7 +18,7 @@ WinFsp se carga al montar y no hace falta para arrancar el programa ni para nada
 ## Compilar
 
 ```
-git clone https://github.com/AlvaroEPena/freeXplorer-rs
+git clone https://github.com/TU-USUARIO/freeXplorer-rs   # tu fork
 cd freeXplorer-rs
 cargo build --release
 ```
@@ -76,7 +76,7 @@ sistemas de archivos montados, que toma por un disco del PC. `list --scan` solo 
 
 ## Comprobar tu compilación
 
-Estas tres son lo que tiene que pasar para dar un cambio por hecho, y las tres pasan en esta versión (Rust 1.100 en Linux):
+Estas tres son lo que tiene que pasar para dar un cambio por hecho, y las tres pasaron en la revisión del 21 de diciembre (Rust 1.100 en Linux):
 
 ```
 cargo fmt --all -- --check
@@ -105,10 +105,9 @@ abrir en el navegador.
 **Fuzzing.** `fuzz/` tiene objetivos de `cargo-fuzz` para el escáner, el lector de volúmenes y la reparación, el lector de
 archivos de cambios y el lector de preferencias. Mira [fuzz/README.es.md](../../fuzz/README.es.md).
 
-**Otros sistemas.** El registro de la revisión del código también indica que `fx-core` y `fx-platform` se compilaron para
-`x86_64-pc-windows-msvc` y `aarch64-apple-darwin` con `cargo check --target`. Esa comprobación histórica no compiló el
-crate de montaje. El CI del fork ahora compila el workspace completo en Windows x86_64 y ARM64; el workflow de Release
-intenta compilaciones completas de macOS con macFUSE instalado. Son comprobaciones de compilación, no pruebas en ejecución.
+**Otros sistemas.** El CI compila, pasa Clippy y ejecuta las pruebas de todo el workspace en Linux, Windows y macOS
+(x86_64 y ARM64), y en macOS instala antes macFUSE. Las pruebas que montan por FUSE se saltan solas donde no hay
+`/dev/fuse`. Mira en la pestaña Actions si tu rama pasa: eso no sustituye usar el programa a mano en cada sistema.
 
 **Con hardware real.** Las pruebas usan archivos de imagen y unidades simuladas.
 [PHYSICAL_DISK_TEST_PLAN.md](../../PHYSICAL_DISK_TEST_PLAN.md) lista lo que todavía hay que probar con un disco real, en un
@@ -120,8 +119,8 @@ El repositorio tiene cuatro workflows en `.github/workflows/`. En un fork, activ
 
 | Workflow | Cuándo se ejecuta | Comprobaciones o resultado |
 |---|---|---|
-| `ci.yml` | Push, pull request o ejecución manual | Linux x86_64 ejecuta `cargo fmt`, Clippy, las pruebas del workspace y el formato del manifiesto de fuzzing. Linux ARM64 y Windows x86_64/ARM64 compilan el workspace y los objetivos de prueba. macOS comprueba `fx_core` y `fx_platform`; no ejecuta la capa de montaje macFUSE. |
-| `fuzz.yml` | Programación semanal o ejecución manual | Ejecuta cuatro objetivos `cargo-fuzz` durante sesiones limitadas de 60 segundos. Si hay entradas que provocan fallos, se suben como artefactos durante 14 días. |
+| `ci.yml` | Push, pull request o ejecución manual | En Linux, Windows y macOS (x86_64 y ARM64): `cargo check`, Clippy, pruebas del workspace y prueba rápida de la línea de comandos. El formato (workspace y fuzzing) solo en Linux x86_64. |
+| `fuzz.yml` | Pull request que toque el núcleo o el fuzzing, programación semanal o ejecución manual | Cuatro objetivos `cargo-fuzz` con AddressSanitizer: 60 s cada uno en pull request, 600 s cada semana y de 60 a 3600 s a mano. El corpus se guarda 7 días y las entradas que provocan fallos, 30. |
 | `release.yml` | Al subir una etiqueta `v*` | Compila seis paquetes CLI/GUI para Linux x86_64/ARM64, Windows x86_64/ARM64, macOS Intel y Apple Silicon. Cada paquete incluye una suma SHA-256 y se adjunta a una GitHub Release. |
 
 La siguiente candidata del fork es `1.0.0-rc.2`; la etiqueta correspondiente es `v1.0.0-rc.2`. La `v` forma parte de la etiqueta de Git, no de la versión del workspace Cargo. El workflow comprueba que ambas versiones coincidan y marca como pre-release las etiquetas que contienen un guion. No reutilices la etiqueta `v1.0.0-rc.1`, que ya está publicada.
@@ -144,7 +143,7 @@ Las dos compilaciones de Linux usan Ubuntu 24.04 (glibc 2.39), por lo que podrí
 
 | crate | qué es |
 |---|---|
-| `crates/fx-core` | los dispositivos de bloques, el volumen FATX (`fatx/`: lectura, escritura, `check`, `repair`, `undelete`), el formateador, la estructura y el escáner de discos Xbox 360, las copias de seguridad, la copia de archivos y el archivo de cambios de prueba (`overlay.rs`). No sabe en qué sistema operativo está |
+| `crates/fx-core` | los dispositivos de bloques, el volumen FATX (`fatx/`: lectura, escritura, `check`, `repair`, `undelete`), el formateador, la estructura y el escáner de discos Xbox 360 y de memorias USB (`usb.rs`), las copias de seguridad, la copia y extracción de archivos (`transfer.rs`, `extract.rs`) y los cambios de prueba (`overlay.rs`, `changes.rs`). No sabe en qué sistema operativo está |
 | `crates/fx-platform` | encuentra y abre los discos reales (Windows, Linux, macOS), instala el controlador de montaje y ata un disco a un archivo de cambios |
 | `crates/fx-mount` | conecta un volumen con WinFsp, o con FUSE en Linux y macOS |
 | `crates/fx-cli` | el comando `freexplorer-rs` |

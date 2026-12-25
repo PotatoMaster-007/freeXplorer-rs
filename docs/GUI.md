@@ -18,7 +18,8 @@ freexplorer-rs-gui [backup-file ...] [--no-elevate]
 Opening a real drive needs administrator rights. On Windows the window asks for them once, when it starts
 (`--no-elevate` skips that, for looking at image files only); on Linux and macOS start it with `sudo`, or on Linux give
 your user access to the drive with a udev rule (see [BUILDING.md](BUILDING.md#running-without-root-linux)). Any file
-named on the command line is opened like one loaded with *Load backup...*.
+named on the command line is opened like one loaded with *Load backup...*. Folders (a USB stick) are not: load them
+with *Load USB drive...*.
 
 The settings (dark mode and what is chosen in *Mount options*) are kept in `settings.json` in a folder called
 `freeXplorer-rs` in `%APPDATA%` on Windows, `~/Library/Application Support` on macOS, and `$XDG_CONFIG_HOME` (or
@@ -48,7 +49,7 @@ can't be written to from the window.
 | **Load backup...** | adds a backup (or any image) file to the list of drives, so you can look inside. You can also start the program with the file's name | an image as the target |
 | **Load USB drive...** | adds a USB stick a console set up: pick the folder it is mounted in, the one with the `Xbox360` folder | the folder as the target |
 | **Create backup...** | saves the whole selected drive to one file, with a `.sha256` beside it. Options: read it back afterwards and compare (slower), and *Keep going past parts of the drive that can't be read* (saves them as zeros, writes a `.bad-sectors.txt` and marks the backup incomplete) | `backup` |
-| **Restore backup...** | writes a backup onto another drive to make it an exact clone. Erases the target: you type its name first. An incomplete backup says so and needs *Restore it anyway, I accept that parts of it are missing* ticked. *Keep this drive's own security sector* leaves the target's first 512 KB | `restore` |
+| **Restore backup...** | writes a backup onto another drive to make it an exact clone. Erases the target: you type its name first. An incomplete backup says so and needs *Restore it anyway, I accept that parts of it are missing* ticked. *Keep this drive's own security sector* leaves the target's first 512 KB. It can also read the drive back afterwards and compare it with the backup | `restore` |
 | **Refresh** | looks for disks again (after you plug one in) | `list` |
 
 ### Second row
@@ -138,10 +139,12 @@ unmounted:
 *Format...* erases partitions, and you have to type the disk's name first.
 
 - **Format the drive** erases the partitions you tick: Content and the Xbox 1 Compatibility partition, plus the system
-  partitions if the drive doesn't have them. *Limit Content to (GB)* leaves the rest unused, and the cluster size can
-  be chosen.
+  partitions if the drive doesn't have them. *Limit Content to (GB)* leaves the rest unused, and the cluster size and the
+  Content label (*Volume label*) can be chosen.
 - **Only the Xbox 1 Compatibility partition** makes it if the drive hasn't got one, or erases it and makes it again.
-  Nothing else is touched. There is a tick to format it in the original Xbox (little endian) style.
+  Nothing else is touched.
+- **Advanced** (with either of the two) has a tick to format the compatibility partition in the original Xbox (little
+  endian) style, the same as `--compat-flavor xbox1`.
 
 Not for USB sticks: they are formatted with the console.
 

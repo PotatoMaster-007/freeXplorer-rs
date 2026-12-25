@@ -15,7 +15,7 @@ In addition, this version was tested on Linux with images and simulated devices 
 - A simulated device that accepts only aligned 4096-byte accesses (`StrictSectors`) and counts unaligned ones: formatting, files, `fsck`, `put` and `get`, backup, tolerant backup, restore, and try-out changes (`.fxdiff`) created through a 512-byte adapter and applied through a 4096-byte adapter, and vice versa. No access was misaligned.
 - `fsck --fix` on randomly damaged volumes (broken chains, sizes, first clusters, impossible filename lengths, folders overwritten by other data, folders without a cluster or pointed at another chain): up to 20,000 volumes, checking that repair terminates, leaves no errors, prompts for nothing on a second run and preserves files untouched by the damage.
 - Fuzzing (`fuzz/`) of the partition scanner, volume opening/reading/checking/deleted-file search/repair, `.fxdiff` reader and preferences reader: hundreds of thousands of executions found a loop in `recover` when folders pointed to themselves, which was then fixed.
-- Compilation of `fx-core` and `fx-platform` for Windows (`x86_64-pc-windows-msvc`) and macOS (`aarch64-apple-darwin`). The mount layer (WinFsp and macFUSE) and programs depending on it were not compiled for those systems in that source review.
+- Compilation of `fx-core` and `fx-platform` for Windows (`x86_64-pc-windows-msvc`) and macOS (`aarch64-apple-darwin`). The mount layer (WinFsp and macFUSE) and programs depending on it were not compiled for those systems in that source review. Today `ci.yml` is set up to build and test the whole workspace on Linux, Windows and macOS (x86_64 and ARM64); check in the Actions tab that it passes.
 
 None of the above was tested with genuinely bad sectors, a physical disconnect, or Windows/macOS at runtime. The fork's GitHub Actions workflows now attempt full release builds for six OS/architecture combinations, but a successful build still does not demonstrate runtime mounting or safe physical-drive behavior.
 
@@ -46,7 +46,7 @@ None of the above was tested with genuinely bad sectors, a physical disconnect, 
 Use a disposable image, not your physical drive:
 
 - Mount a partition and, from another terminal, unmount it with `fusermount3 -u MOUNTPOINT`. Within a second the row should return to “not mounted” and the log should say it was unmounted externally. This is not detected on Windows because the driver does not report it.
-- If you configured the `packaging/` udev rule (see “Running without administrator rights” in the README), check without `sudo` that `info disk:ID` can open the drive and the GUI lists it; `list --scan` still requires root. Also check that a drive not matching the rule still reports “permission denied”.
+- If you configured the `packaging/` udev rule (see [Running without root](docs/BUILDING.md#running-without-root-linux)), check without `sudo` that `info disk:ID` can open the drive and the GUI lists it; `list --scan` still requires root. Also check that a drive not matching the rule still reports “permission denied”.
 - Change mount options (folder, long names, owner, group, mask and try-out mode), close the GUI and reopen it. They should persist, and “Allow writing” should start unchecked.
 - With try-out mode enabled and some changes made, open “Try-out changes...” and select “Review changes”. Then try “Apply to the drive...” on an image copy and inspect the backup. “Discard changes...” should delete only the changes file.
 - Create a backup on a healthy drive with “Keep going past parts of the drive that can't be read” checked: it should not be marked incomplete. When restoring an incomplete backup, the GUI should show a red warning and refuse to continue until the checkbox is selected.
@@ -75,6 +75,7 @@ Do all of this with `new-image` or a backup copy, never with the only copy of yo
 Until they have been explicitly tested with disposable physical drives and the results verified in an Xbox 360, avoid:
 
 - Formatting partitions on an original drive.
+- Running `fsck --fix --yes` on a drive written by another tool: FATXplorer allows folders with more than 4096 entries, and `--yes` would agree to cut them. Run `fsck` without `--fix` first.
 - Restoring an image to a physical drive.
 - Running `fsck --fix` directly on the only copy of your data, especially accepting “Take the folder out instead?” or “End it after the first 4096?” on a real drive: the names inside will be lost.
 - Assuming that a successful operation guarantees the console will recognize the drive.
