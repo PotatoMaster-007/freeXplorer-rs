@@ -6,7 +6,7 @@ A rewrite of [freeXplorer](https://github.com/AlvaroEPena/freeXplorer) that isn'
 
 It was written from public documentation of the file system. No code from any other tool is in it.
 
-**Next fork release candidate:** `1.0.0-rc.2`. The latest published tag is `v1.0.0-rc.1`; keep it unchanged. Once this revision is merged and passes CI, pushing `v1.0.0-rc.2` will build the next six platform/architecture bundles.
+**Next fork release candidate:** `1.0.0-rc.3`. Keep the tags already published unchanged. Once this revision is merged and passes CI, pushing `v1.0.0-rc.3` will build the next six platform/architecture bundles.
 
 ![freeXplorer-rs in light mode](screenshots/light.png)
 
@@ -21,6 +21,8 @@ It was written from public documentation of the file system. No code from any ot
 - **Try changes out first.** Every write can go to a separate changes file instead of the drive, to look through, apply behind a verified backup, or throw away. The file fits the same drive through another port or adapter, with 512- or 4096-byte sectors.
 - **Check and repair** a volume (`fsck`): chains that loop or run into free clusters, wrong sizes, shared clusters, folders that can't be read, and clusters that belong to nothing, which are kept as files in `lost_found` and not thrown away. Every repair is asked about first.
 - **Find deleted files** (`recover`), say how sure it is of each one, copy out what can be read, or put it back where it was (`--restore`). Looking and copying out never write to the drive.
+- **Rescue a failing drive** into an image (`rescue`), `ddrescue`-style, with a map to go on where it stopped.
+- **Undo applied changes** (`diff undo`) by copying back only the blocks that were written.
 - **Copy files off a damaged volume** with `get`, including past parts that can't be read.
 
 The window has the first seven, with some limits: it checks volumes but doesn't repair them, its explorer copies and
@@ -43,7 +45,7 @@ deletes but doesn't make folders, move or rename, and it doesn't make empty imag
 
 ## GitHub Actions and releases
 
-The fork includes four workflows: `ci.yml` checks, lints (Clippy) and tests the workspace on Linux x86_64/ARM64, Windows x86_64/ARM64 and macOS Intel/Apple silicon, with a command-line smoke test on each (formatting is checked on Linux x86_64 only). `coverage.yml` runs the tests under `cargo llvm-cov` on Linux x86_64 and uploads HTML, LCOV, JSON and text reports. `fuzz.yml` runs four bounded fuzz targets: on pull requests that touch the core or the targets, weekly and on demand. `release.yml` validates the code again and builds six downloadable CLI/GUI bundles when a `v*` tag is pushed: Linux x86_64/ARM64, Windows x86_64/ARM64, and macOS Intel/Apple silicon. Each archive has a SHA-256 file. A hyphenated tag such as `v1.0.0-rc.2` is published as a pre-release.
+The fork includes four workflows: `ci.yml` checks, lints (Clippy) and tests the workspace on Linux x86_64/ARM64, Windows x86_64/ARM64 and macOS Intel/Apple silicon, with a command-line smoke test on each (formatting is checked on Linux x86_64 only). `coverage.yml` runs the tests under `cargo llvm-cov` on Linux x86_64 and uploads HTML, LCOV, JSON and text reports. `fuzz.yml` runs four bounded fuzz targets: on pull requests that touch the core or the targets, weekly and on demand. `release.yml` validates the code again and builds six downloadable CLI/GUI bundles when a `v*` tag is pushed: Linux x86_64/ARM64, Windows x86_64/ARM64, and macOS Intel/Apple silicon. Each archive has a SHA-256 file. A hyphenated tag such as `v1.0.0-rc.3` is published as a pre-release.
 
 Both Linux bundles use Ubuntu 24.04 (glibc 2.39), so they may not run on distributions with older glibc. macOS builds are not signed or notarized; Windows binaries are not Authenticode-signed. Successful compilation does not prove that mounting or physical-drive operations work on every platform. See [docs/BUILDING.md](docs/BUILDING.md#github-actions) and [docs/GITHUB.md](docs/GITHUB.md).
 

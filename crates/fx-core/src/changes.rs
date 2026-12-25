@@ -14,10 +14,10 @@ use sha2::{Digest, Sha256};
 
 use crate::backup::{self, BackupOptions, BackupResult};
 use crate::copy::{Cancel, Progress};
-use crate::device::Device;
+use crate::device::{BlockDevice, Device, FileDevice};
 use crate::error::{Error, Result};
 use crate::fatx::{FatxVolume, NodeId, NodeInfo};
-use crate::overlay::{DriveIdentity, OverlayDevice};
+use crate::overlay::{BLOCK, DriveIdentity, OverlayDevice, UndoPlan};
 use crate::xbox360::scanner;
 
 fn failed(message: String) -> Error {
@@ -151,14 +151,71 @@ fn list_tree(volume: &mut FatxVolume, cancel: &Cancel) -> Result<BTreeMap<String
     Ok(result)
 }
 
+/// The blocks a changes file has, and where on the drive the two volumes being compared start,
+/// which is what it takes to tell that a file can't differ without reading it.
+#[derive(Debug, Clone)]
+pub struct Touched {
+    /// Numbers of the blocks of the drive that the changes file keeps.
+    pub blocks: HashSet<u64>,
+    pub before_starts_at: u64,
+    pub after_starts_at: u64,
+}
+
+impl Touched {
+    fn covers(&self, (offset, length): (u64, u64)) -> bool {
+        length > 0 && (offset / BLOCK..=(offset + length - 1) / BLOCK).any(|b| self.blocks.contains(&b))
+    }
+}
+
+/// The paths, in small letters, of the files that are on both sides and can't differ in what is
+/// in them. Where the changes file keeps no block, what would be read is what is on the drive.
+/// So a file that takes up the same places on both sides, none of them in a block it keeps, has
+/// the same contents. Anything that can't be told for certain is left to be read.
+fn same_for_certain(
+    before: &mut FatxVolume,
+    old: &BTreeMap<String, Snapshot>,
+    after: &mut FatxVolume,
+    new: &BTreeMap<String, Snapshot>,
+    touched: &Touched,
+    cancel: &Cancel,
+) -> Result<HashSet<String>> {
+    let on_drive = |pieces: Vec<(u64, u64)>, start: u64| -> Vec<(u64, u64)> {
+        pieces.into_iter().map(|(at, length)| (at + start, length)).collect()
+    };
+    let mut same = HashSet::new();
+    for (key, current) in new {
+        cancel.check()?;
+        let Some(previous) = old.get(key) else {
+            continue;
+        };
+        if current.info.is_directory || previous.info.is_directory || current.info.size != previous.info.size {
+            continue;
+        }
+        // a chain that is damaged is read like any other, so that it is reported the same way
+        let (Ok(Some(was)), Ok(Some(is))) = (before.extents(previous.info.id), after.extents(current.info.id)) else {
+            continue;
+        };
+        let was = on_drive(was, touched.before_starts_at);
+        let is = on_drive(is, touched.after_starts_at);
+        if was == is && !is.iter().any(|&piece| touched.covers(piece)) {
+            same.insert(key.clone());
+        }
+    }
+    Ok(same)
+}
+
 fn hash_contents(
     volume: &mut FatxVolume,
     tree: &mut BTreeMap<String, Snapshot>,
+    skip: &HashSet<String>,
     cancel: &Cancel,
     mut advanced: impl FnMut(u64),
 ) -> Result<()> {
     let mut buffer = vec![0u8; 1 << 20];
-    for snapshot in tree.values_mut().filter(|s| !s.info.is_directory) {
+    for (key, snapshot) in tree.iter_mut() {
+        if snapshot.info.is_directory || skip.contains(key) {
+            continue;
+        }
         let info = &snapshot.info;
         let mut hasher = Sha256::new();
         let mut offset = 0u64;
@@ -188,30 +245,49 @@ fn differ(a: &Snapshot, b: &Snapshot) -> bool {
         || a.content_hash != b.content_hash
 }
 
-/// What differs between a volume as it is on the drive and as it would be, ordered by path.
-/// Every file is read on both sides, which is the only way to be sure, so a big drive takes a
-/// while. `progress` is told how many bytes have been read and how many there are.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Comparison {
+    /// Ordered by path.
+    pub changes: Vec<Change>,
+    /// Files, counting each side, whose contents were read to compare them.
+    pub files_read: usize,
+    /// Files on both sides that weren't read, as none of where they are was changed.
+    pub files_skipped: usize,
+}
+
+/// What differs between a volume as it is on the drive and as it would be.
+///
+/// With `touched`, a file is only read if it could differ: see `Touched`. Without it every file
+/// is read on both sides, which takes a while on a big drive. The answer is the same, except
+/// that reading everything also finds files that can't be read. `progress` is told how many
+/// bytes have been read and how many there are to read.
 pub fn compare(
     before: &mut FatxVolume,
     after: &mut FatxVolume,
+    touched: Option<&Touched>,
     cancel: &Cancel,
     mut progress: impl FnMut(u64, u64),
-) -> Result<Vec<Change>> {
+) -> Result<Comparison> {
     let mut old = list_tree(before, cancel)?;
     let mut new = list_tree(after, cancel)?;
-    let total: u64 = old
-        .values()
-        .chain(new.values())
-        .filter(|s| !s.info.is_directory)
-        .map(|s| s.info.size)
-        .sum();
+    let skip = match touched {
+        Some(touched) => same_for_certain(before, &old, after, &new, touched, cancel)?,
+        None => HashSet::new(),
+    };
+    let to_read = |tree: &BTreeMap<String, Snapshot>| -> (usize, u64) {
+        tree.iter()
+            .filter(|(key, s)| !s.info.is_directory && !skip.contains(*key))
+            .fold((0, 0), |(files, bytes), (_, s)| (files + 1, bytes + s.info.size))
+    };
+    let ((old_files, old_bytes), (new_files, new_bytes)) = (to_read(&old), to_read(&new));
+    let total = old_bytes + new_bytes;
     let mut done = 0;
     let mut advanced = |bytes| {
         done += bytes;
         progress(done, total);
     };
-    hash_contents(before, &mut old, cancel, &mut advanced)?;
-    hash_contents(after, &mut new, cancel, &mut advanced)?;
+    hash_contents(before, &mut old, &skip, cancel, &mut advanced)?;
+    hash_contents(after, &mut new, &skip, cancel, &mut advanced)?;
 
     let change = |kind, s: &Snapshot| Change {
         kind,
@@ -233,7 +309,11 @@ pub fn compare(
         }
     }
     changes.sort_by_key(|c| c.path.to_lowercase());
-    Ok(changes)
+    Ok(Comparison {
+        changes,
+        files_read: old_files + new_files,
+        files_skipped: skip.len(),
+    })
 }
 
 // ---- applying ----
@@ -448,6 +528,165 @@ pub fn apply(
     })
 }
 
+// ---- undoing ----
+
+/// The drive as it would be with the old blocks back, to be looked at before any is written.
+struct Restored {
+    drive: Device,
+    backup: Device,
+    blocks: HashSet<u64>,
+}
+
+impl BlockDevice for Restored {
+    fn name(&self) -> &str {
+        self.drive.name()
+    }
+
+    fn len(&self) -> u64 {
+        self.drive.len()
+    }
+
+    fn sector_size(&self) -> u32 {
+        self.drive.sector_size()
+    }
+
+    fn can_write(&self) -> bool {
+        false
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> std::io::Result<()> {
+        let mut done = 0usize;
+        while done < buf.len() {
+            let at = offset + done as u64;
+            let n = ((BLOCK - at % BLOCK) as usize).min(buf.len() - done);
+            let from = if self.blocks.contains(&(at / BLOCK)) {
+                &self.backup
+            } else {
+                &self.drive
+            };
+            from.read_at(at, &mut buf[done..done + n])?;
+            done += n;
+        }
+        Ok(())
+    }
+
+    fn write_at(&self, _: u64, _: &[u8]) -> std::io::Result<()> {
+        Err(std::io::ErrorKind::PermissionDenied.into())
+    }
+
+    fn flush(&self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// How many structural errors the volumes of a drive have between them.
+fn errors_on(device: &Device) -> Result<usize> {
+    let scan = scanner::scan(device.as_ref())?;
+    let mut errors = 0;
+    for partition in scan.partitions.iter().filter(|p| p.can_mount()) {
+        let mut volume = scanner::open_partition(device, partition, false)?;
+        errors += volume.check(false, |_| {})?.errors();
+    }
+    Ok(errors)
+}
+
+fn open_backup(path: &Path) -> Result<Device> {
+    let file =
+        FileDevice::open(path, false).map_err(|e| failed(format!("can't read the backup {}: {e}", path.display())))?;
+    Ok(Arc::new(file))
+}
+
+/// Looks at what undoing would do, and refuses it if it can't be done safely: the backup isn't
+/// of the drive as it was before the changes, the drive was written to since, or putting the
+/// old blocks back would leave it with errors it didn't have then. Nothing is written.
+pub fn inspect_undo(target: &Device, changes: &Path, backup: &Path, identity: &DriveIdentity) -> Result<UndoPlan> {
+    let overlay = OverlayDevice::open_for_undo(target.clone(), changes, identity)
+        .map_err(|e| failed(format!("can't use {} for the changes: {e}", changes.display())))?;
+    let saved = open_backup(backup)?;
+    let plan = overlay.plan_undo(target.as_ref(), saved.as_ref())?;
+    if plan.restore.is_empty() {
+        return Ok(plan);
+    }
+    let view: Device = Arc::new(Restored {
+        drive: target.clone(),
+        backup: saved.clone(),
+        blocks: plan.restore.iter().copied().collect(),
+    });
+    let (then, would_be) = (errors_on(&saved)?, errors_on(&view)?);
+    if would_be > then {
+        return Err(failed(format!(
+            "putting the old blocks back would leave the drive with {would_be} error(s), and before the changes it had {then}: something else on it was written since they were applied. Nothing was written. Restoring the whole backup is the way back"
+        )));
+    }
+    Ok(plan)
+}
+
+#[derive(Debug)]
+pub enum UndoStep<'a> {
+    /// The old blocks are on the drive, which is about to be checked.
+    Written {
+        bytes: u64,
+    },
+    CacheKept,
+    Checked {
+        partition: &'a str,
+        errors: usize,
+        warnings: usize,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Undone {
+    pub blocks: usize,
+    pub bytes: u64,
+}
+
+/// Copies back from the backup the blocks that applying the changes wrote, and nothing else,
+/// then reads them again and checks the volumes. The target has to be open for writing and
+/// `inspect_undo` to have been passed. Interrupted, it can be run again.
+pub fn undo(
+    target: &Device,
+    changes: &Path,
+    backup: &Path,
+    identity: &DriveIdentity,
+    mut on_step: impl FnMut(UndoStep<'_>),
+) -> Result<Undone> {
+    let overlay = OverlayDevice::open_for_undo(target.clone(), changes, identity)
+        .map_err(|e| failed(format!("can't use {} for the changes: {e}", changes.display())))?;
+    let saved = open_backup(backup)?;
+    let plan = overlay.plan_undo(target.as_ref(), saved.as_ref())?;
+    let bytes = overlay.undo_on(target.as_ref(), saved.as_ref(), &plan).map_err(|err| {
+        failed(format!(
+            "undoing stopped after a possible partial write. Do not use the drive until it has been checked. Running the same command again goes on from where this stopped. Error: {err}"
+        ))
+    })?;
+    on_step(UndoStep::Written { bytes });
+    target.flush()?;
+    if !target.drop_cache().unwrap_or(false) {
+        on_step(UndoStep::CacheKept);
+    }
+    if !overlay.are_original(target.as_ref(), &plan.restore)? {
+        return Err(failed(
+            "what was read back from the drive isn't what was written to it. Do not use it, restore the whole backup"
+                .into(),
+        ));
+    }
+    let scan = scanner::scan(target.as_ref())?;
+    for partition in scan.partitions.iter().filter(|p| p.can_mount()) {
+        let mut volume = scanner::open_partition(target, partition, false)?;
+        let report = volume.check(false, |_| {})?;
+        on_step(UndoStep::Checked {
+            partition: partition.name(),
+            errors: report.errors(),
+            warnings: report.warnings(),
+        });
+    }
+    Ok(Undone {
+        blocks: plan.restore.len(),
+        bytes,
+    })
+}
+
 // ---- discarding ----
 
 /// Why a file isn't one to throw away as a changes file, if it isn't.
@@ -483,6 +722,7 @@ pub fn discard(path: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::device::MemoryDevice;
     use crate::testing::looped_volume;
 
     #[test]
@@ -490,6 +730,183 @@ mod tests {
         let mut volume = looped_volume();
         let err = list_tree(&mut volume, &Cancel::new()).err().unwrap();
         assert!(format!("{err}").contains("leads back"), "{err}");
+    }
+
+    /// A small generator, so that a failing round can be run again from its number.
+    struct Dice(u64);
+
+    impl Dice {
+        fn roll(&mut self, sides: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 % sides.max(1) as u64) as usize
+        }
+    }
+
+    const LENGTH: u64 = 24 << 20;
+
+    fn files_of(volume: &mut FatxVolume) -> Vec<NodeInfo> {
+        let tree = list_tree(volume, &Cancel::new()).unwrap();
+        tree.into_values().map(|s| s.info).filter(|i| !i.is_directory).collect()
+    }
+
+    /// Where the 64 bytes of the entry of a name are, looking through the whole drive.
+    fn entry_of(device: &Device, name: &str) -> Option<u64> {
+        let bytes = crate::device::read_vec(device.as_ref(), 0, LENGTH as usize).unwrap();
+        let at = bytes
+            .windows(name.len())
+            .enumerate()
+            .find(|(at, w)| *w == name.as_bytes() && *at >= 2 && at % 64 == 2 && bytes[at - 2] as usize == name.len());
+        at.map(|(at, _)| at as u64 - 2)
+    }
+
+    fn swap(device: &Device, a: u64, b: u64, length: usize) {
+        let first = crate::device::read_vec(device.as_ref(), a, length).unwrap();
+        let second = crate::device::read_vec(device.as_ref(), b, length).unwrap();
+        device.write_at(a, &second).unwrap();
+        device.write_at(b, &first).unwrap();
+    }
+
+    /// Does one thing to the volume that is kept in the changes file. What can't be done is let be.
+    fn something_happens(volume: &mut FatxVolume, device: &Device, dice: &mut Dice, round: usize, step: usize) {
+        let files = files_of(volume);
+        if files.is_empty() {
+            return;
+        }
+        let pick = files[dice.roll(files.len())].clone();
+        let data = |dice: &mut Dice, length: usize| -> Vec<u8> { (0..length).map(|_| dice.roll(256) as u8).collect() };
+        match dice.roll(8) {
+            // written over in place, and the date put back as it was
+            0 if pick.size > 0 => {
+                let at = dice.roll(pick.size as usize) as u64;
+                let length = (1 + dice.roll(6000)).min((pick.size - at) as usize);
+                let bytes = data(dice, length);
+                let _ = volume.write(pick.id, at, &bytes);
+                let _ = volume.set_times(pick.id, None, Some(pick.modified), None);
+            }
+            1 => {
+                let parent = volume.resolve("\\b").unwrap();
+                if let Ok(file) = volume.create_file(parent, &format!("n{round}-{step}.bin")) {
+                    let length = dice.roll(60_000);
+                    let bytes = data(dice, length);
+                    let _ = volume.write(file, 0, &bytes);
+                }
+            }
+            2 => {
+                let _ = volume.delete(pick.id);
+            }
+            3 => {
+                let parent = volume.resolve(["\\a", "\\b"][dice.roll(2)]).unwrap();
+                let _ = volume.rename(pick.id, parent, &format!("r{round}-{step}.bin"), false);
+            }
+            4 => {
+                let _ = volume.set_length(pick.id, dice.roll(70_000) as u64);
+            }
+            // two files of one size trade entries: nothing but the folder is written
+            5 => {
+                let twins: Vec<&NodeInfo> = files
+                    .iter()
+                    .filter(|f| f.size == pick.size && f.name != pick.name)
+                    .collect();
+                if let Some(other) = twins.get(dice.roll(twins.len())) {
+                    volume.flush().unwrap();
+                    if let (Some(a), Some(b)) = (entry_of(device, &pick.name), entry_of(device, &other.name)) {
+                        swap(device, a + 0x2C, b + 0x2C, 4);
+                    }
+                }
+            }
+            // the second halves of two chains trade places: nothing but the FAT is written
+            6 => {
+                let other = files[dice.roll(files.len())].clone();
+                let cs = volume.cluster_size() as u64;
+                if pick.size > cs && other.size > cs && pick.first_cluster != other.first_cluster {
+                    volume.flush().unwrap();
+                    let width = volume.geometry().fat_entry_size as u64;
+                    let entry = |cluster: u32| 0x1000 + width * cluster as u64;
+                    swap(
+                        device,
+                        entry(pick.first_cluster),
+                        entry(other.first_cluster),
+                        width as usize,
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn skipping_files_never_gives_another_answer_than_reading_them_all() {
+        let memory = Arc::new(MemoryDevice::new(LENGTH));
+        let base: Device = memory.clone();
+        crate::fatx::format(&base, 0, LENGTH, &Default::default(), |_| {}).unwrap();
+        let mut volume = FatxVolume::open(base.clone(), true).unwrap();
+        volume.scan_free_space(|_| {}).unwrap();
+        let mut dice = Dice(0x9E37_79B9_7F4A_7C15);
+        for folder in ["\\a", "\\b"] {
+            let parent = volume.create_directories(folder).unwrap();
+            for i in 0..8 {
+                let length = [0, 100, 16_384, 40_000][i % 4];
+                let file = volume.create_file(parent, &format!("{}{i}.bin", &folder[1..])).unwrap();
+                let bytes: Vec<u8> = (0..length).map(|_| dice.roll(256) as u8).collect();
+                volume.write(file, 0, &bytes).unwrap();
+            }
+        }
+        volume.flush().unwrap();
+        drop(volume);
+
+        let dir = tempfile::tempdir().unwrap();
+        let (mut skipped, mut different) = (0, 0);
+        for round in 0..300 {
+            let path = dir.path().join(format!("{round}.fxdiff"));
+            let overlay = OverlayDevice::open_with_identity(base.clone(), &path, "test").unwrap();
+            let changed: Device = Arc::new(overlay);
+            let mut volume = FatxVolume::open(changed.clone(), true).unwrap();
+            volume.scan_free_space(|_| {}).unwrap();
+            for step in 0..1 + dice.roll(4) {
+                something_happens(&mut volume, &changed, &mut dice, round, step);
+                // what was written behind the volume's back has to be read again
+                volume.flush().unwrap();
+                volume = FatxVolume::open(changed.clone(), true).unwrap();
+                volume.scan_free_space(|_| {}).unwrap();
+            }
+            drop(volume);
+            drop(changed);
+
+            let overlay = OverlayDevice::open_read_only_with_identity(base.clone(), &path, "test").unwrap();
+            let touched = Touched {
+                blocks: overlay.changed_chunks().into_iter().collect(),
+                before_starts_at: 0,
+                after_starts_at: 0,
+            };
+            let view: Device = Arc::new(overlay);
+            let run = |touched: Option<&Touched>| {
+                let mut before = FatxVolume::open(base.clone(), false).unwrap();
+                let mut after = FatxVolume::open(view.clone(), false).unwrap();
+                compare(&mut before, &mut after, touched, &Cancel::new(), |_, _| {})
+            };
+            // a trade of chains can leave one damaged, which both ways have to say
+            match (run(None), run(Some(&touched))) {
+                (Ok(full), Ok(fast)) => {
+                    assert_eq!(fast.changes, full.changes, "round {round}");
+                    skipped += fast.files_skipped;
+                    different += full.changes.len();
+                }
+                (Err(full), Err(fast)) => assert_eq!(full.to_string(), fast.to_string(), "round {round}"),
+                (full, fast) => panic!(
+                    "round {round}: {:?} / {:?}",
+                    full.map(|c| c.changes),
+                    fast.map(|c| c.changes)
+                ),
+            }
+            std::fs::remove_file(&path).unwrap();
+        }
+        // or the test proves nothing
+        assert!(
+            skipped > 500 && different > 200,
+            "{skipped} skipped, {different} differences"
+        );
     }
 
     #[test]

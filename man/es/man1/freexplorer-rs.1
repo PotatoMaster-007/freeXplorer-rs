@@ -115,6 +115,12 @@ con \fB--partition\fR, una sola partición.
 .B backup \fIdestino\fR \fIarchivo\fR [--no-verify] [--no-sparse] [--tolerate-read-errors [--max-unreadable \fITAMAÑO\fR]]
 Guarda todo el disco, con todas sus particiones, en un archivo, con un archivo \fB.sha256\fR al lado. Mira COPIAS DE SEGURIDAD.
 .TP
+.B rescue \fItarget\fR \fIfile\fR [--map \fIFILE\fR] [--retries \fIN\fR] [--reverse]
+Saca a una imagen lo que se pueda de un disco que falla, como GNU ddrescue: primero lo que se lee bien y luego lo
+dañado, sector a sector. El mapa (por defecto \fIfile\fR.map) usa el formato de ddrescue; el mismo comando sigue donde
+se quedó. \fB\-\-retries\fR pide los sectores malos N veces más, \fB\-\-reverse\fR empieza por el final. El disco solo se
+lee. La imagen queda marcada como incompleta mientras falte algo.
+.TP
 .B restore \fIarchivo\fR \fIdestino\fR [--keep-header] [--no-verify] [--allow-incomplete] [--confirm \fI"disk 3"\fR] [--yes]
 Escribe una copia de seguridad en un disco. Mira COPIAS DE SEGURIDAD.
 .TP
@@ -123,6 +129,10 @@ Muestra lo que los cambios guardados con \fB--diff\fR le harían al disco. Mira 
 .TP
 .B diff apply \fIdestino\fR \fIARCHIVO\fR \fIcopia\fR [--confirm \fI"disk 3"\fR] [--yes]
 Escribe esos cambios en el disco, tras una copia de seguridad verificada de él. Mira CAMBIOS DE PRUEBA.
+.TP
+.B diff undo \fItarget\fR \fIFILE\fR \fIbackup\fR [--confirm \fI"disk 3"\fR] [--yes]
+Deshace lo aplicado: copia de vuelta desde la copia de seguridad previa solo los bloques escritos. Se niega si el
+disco se escribió después.
 .TP
 .B diff discard \fIARCHIVO\fR [--yes]
 Borra un archivo de cambios. Mira CAMBIOS DE PRUEBA.

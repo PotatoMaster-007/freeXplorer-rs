@@ -281,8 +281,29 @@ vez, para que la mayoría sana quede a salvo antes de pedir las partes dañadas,
 enteras, sector a sector. Lo que no se puede leer se sustituye por ceros y se lista en un informe `.bad-sectors.txt`, y la copia
 se marca como **incompleta**, en el informe y en el `.sha256`, así que borrar el informe no quita la marca. Se rinde y borra lo
 que escribió cuando `--max-unreadable` (64M si no se indica, mínimo 512 bytes) seguidos no se pueden leer. Se puede parar en
-cualquier momento. Un disco que falla puede tardar segundos por cada sector malo: para un daño así de grande, una herramienta de
-recuperación dedicada como `ddrescue` lo hace mejor.
+cualquier momento. Un disco que falla puede tardar segundos por cada sector malo: para un daño así usa `rescue`, que se puede parar y
+continuar.
+
+### `rescue <destino> <archivo> [--map ARCHIVO] [--retries N] [--reverse]`
+
+Saca de un disco que falla todo lo que se pueda a una imagen, como hace GNU `ddrescue`. El disco solo se lee.
+
+1. **Copia:** lee trozos grandes y, si uno falla, salta hacia delante para alejarse del daño. Son tres pasadas: hacia
+   delante, hacia atrás sobre lo saltado, y una que no salta nada.
+2. **Recorte:** en cada trozo fallido lee sector a sector desde los dos extremos hasta el primer sector malo.
+3. **Raspado:** lee los sectores que quedaron en medio.
+4. **Reintentos:** con `--retries N` pide N veces más los sectores malos, cambiando de dirección cada vez (0 si no se indica).
+
+El **mapa** (`<archivo>.map`, o el que digas con `--map`) anota qué está hecho. Si paras con Ctrl+C, se va la luz o el disco
+deja de responder, **ejecuta el mismo comando otra vez** y sigue donde estaba, sin volver a leer lo ya rescatado. Antes de
+seguir comprueba que el disco sea el mismo. El mapa usa el formato de `ddrescue`, así que sus herramientas lo entienden y
+`ddrescue` puede continuar la copia (y `rescue` una suya, si la imagen y el mapa son del disco entero). `--reverse` empieza
+por el final.
+
+Mientras no termine sin ningún sector malo, la imagen está marcada como incompleta y `restore` la rechaza sin
+`--allow-incomplete`. Al terminar se escribe el `.sha256` y, si faltó algo, la lista `.bad-sectors.txt`, donde eso es ceros;
+el comando sale entonces con 1. Guarda la imagen en otro disco físico. Si el disco deja de responder del todo, se para en
+vez de marcar como malo lo que queda.
 
 ### `restore <archivo> <destino> [--keep-header] [--no-verify] [--allow-incomplete] [--confirm "disk 3"] [--yes]`
 
@@ -306,11 +327,14 @@ guarda una nota del disco y de cómo estaba conectado, y `diff list` y `diff app
 disco distinto, o este mismo después de haberlo escrito de otra forma, se rechaza. Los archivos de las primeras versiones
 (`FXDIFF01`) hay que volver a crearlos.
 
-### `diff list <destino> --diff ARCHIVO [partición]` (alias `diff show`)
+### `diff list <destino> --diff ARCHIVO [partición] [--full]` (alias `diff show`)
 
-Compara los cambios con el disco y lista lo que se añadió (`+`), cambió (`~`) o quitó (`-`). Se lee cada archivo en los dos
-lados, que es la única forma de estar seguro de lo que difiere, así que un disco grande tarda. Se puede parar y no escribe
+Compara los cambios con el disco y lista lo que se añadió (`+`), cambió (`~`) o quitó (`-`). Se puede parar y no escribe
 nada.
+
+Solo se lee el contenido de los archivos que pueden diferir. Un archivo que ocupa exactamente las mismas posiciones en los
+dos lados, ninguna de ellas en un bloque del archivo de cambios, tiene por fuerza el mismo contenido, y no se lee. `--full`
+lo lee todo: tarda mucho más en un disco grande, y además descubre archivos que no se pueden leer, aunque no hayan cambiado.
 
 ### `diff apply <destino> <ARCHIVO> <copia> [--confirm "disk 3"] [--yes]`
 
@@ -324,6 +348,19 @@ mira cada bloque, salta los que ya son lo que los cambios dejan, escribe el rest
 list` dice cuántos bloques ya están escritos. La copia que se hace al continuar es del disco tal como está entonces, así que
 guarda también la del primer intento; la otra salida segura es restaurar la primera copia. La escritura no se puede parar una
 vez que ha empezado, porque un disco a medio escribir es peor que uno terminado. Parar mientras se hace la copia es seguro.
+
+### `diff undo <destino> <ARCHIVO> <copia> [--confirm "disk 3"] [--yes]`
+
+Deshace un `diff apply`: copia de vuelta, desde la copia de seguridad hecha antes de aplicar, **solo los bloques que se
+escribieron**, sin restaurar el disco entero. Antes de escribir nada comprueba cada uno de esos bloques:
+
+- la copia tiene exactamente lo que había antes del cambio (por su SHA-256, guardado en el archivo de cambios), y
+- el disco tiene eso o lo que el cambio puso. Cualquier otra cosa se escribió después, y se rechaza.
+
+Además simula el resultado y le pasa `fsck`: si quedara con más errores que antes de aplicar, porque algo se escribió en
+otra parte del disco (por ejemplo, la consola), se niega. En ese caso la vuelta atrás es `restore` con la copia entera. La
+copia tiene que ser la del primer `diff apply`; la hecha al continuar uno interrumpido no sirve. Si `undo` se interrumpe,
+ejecútalo otra vez. El archivo de cambios se conserva, así que se puede volver a aplicar.
 
 ### `diff discard <ARCHIVO> [--yes]` (alias `diff drop`)
 
@@ -355,8 +392,8 @@ desmonta desde fuera. Desmonta antes de desconectar el disco.
 
 ## Opciones de todos los comandos
 
-Todos los comandos que abren un disco o una imagen aceptan estas (todos salvo `list`, `format`, `new-image`, `backup`, `restore` y
-`diff discard`; `diff apply` rechaza `--offset` y `--size`):
+Todos los comandos que abren un disco o una imagen aceptan estas (todos salvo `list`, `format`, `new-image`, `backup`, `rescue`,
+`restore` y `diff discard`; `diff apply` y `diff undo` rechazan `--offset` y `--size`):
 
 - `--diff ARCHIVO`: mira [Probar las cosas antes](#probar-las-cosas-antes).
 - `--offset POS --size N`: la partición FATX empieza en el byte `POS` (`0x130EB0000`, `4G` o bytes sueltos) y mide `N` (`8G`,
@@ -419,13 +456,14 @@ sudo freexplorer-rs diff apply disk:sdb ~/prueba.fxdiff /media/otro/antes.img --
 **Un disco que empieza a fallar: sacarlo todo**
 
 ```
-sudo freexplorer-rs backup disk:sdb /media/otro/xbox.img --tolerate-read-errors --max-unreadable 16M
+sudo freexplorer-rs rescue disk:sdb /media/otro/xbox.img
 freexplorer-rs fsck /media/otro/xbox.img content
-freexplorer-rs get /media/otro/xbox.img content '\Content' ~/rescatado --tolerate-read-errors
+freexplorer-rs get /media/otro/xbox.img content '\Content' ~/rescatado
 freexplorer-rs recover /media/otro/xbox.img content --extract ~/recuperado
 ```
 
-Desde la segunda línea, trabaja con la copia, no con el disco que falla.
+Si `rescue` se para, repite el mismo comando y sigue donde estaba. Desde la segunda línea, trabaja con la copia, no con
+el disco que falla.
 
 **Un volumen que se rechaza por errores estructurales**
 

@@ -281,6 +281,26 @@ It gives up and deletes what it wrote when `--max-unreadable` (64M unless given,
 read. It can be stopped at any time. A failing drive can take seconds for each bad sector: for damage this big a
 dedicated recovery tool such as `ddrescue` does a better job.
 
+### `rescue <target> <file> [--map FILE] [--retries N] [--reverse]`
+
+Gets everything that can be got off a failing drive into an image, the way GNU `ddrescue` does. The drive is only read.
+
+1. **Copying:** reads large pieces and, when one fails, skips ahead to get away from the damage. Three passes: forwards,
+   backwards over what was skipped, and one that skips nothing.
+2. **Trimming:** reads each failed piece sector by sector from both ends up to the first bad sector.
+3. **Scraping:** reads the sectors left in the middle.
+4. **Retrying:** with `--retries N`, asks for the bad sectors N more times, turning round each time (0 by default).
+
+The **map** (`<file>.map`, or what `--map` says) records what is done. If you stop with Ctrl+C, the power fails or the drive
+stops answering, **run the same command again** and it goes on where it was, without reading again what it has. It first
+checks that the drive is the same one. The map is in `ddrescue`'s format, so its tools understand it and `ddrescue` can go on
+with the copy (and `rescue` with one of its own, if the image and map are of the whole drive). `--reverse` starts at the end.
+
+Until it finishes without a bad sector the image is marked incomplete and `restore` refuses it without `--allow-incomplete`.
+At the end a `.sha256` is written and, if something is missing, a `.bad-sectors.txt` list, those parts being zeros; the
+command then exits with 1. Keep the image on another physical drive. If the drive stops answering altogether it stops rather
+than marking everything left as bad.
+
 ### `restore <file> <target> [--keep-header] [--no-verify] [--allow-incomplete] [--confirm "disk 3"] [--yes]`
 
 **Erases the target.** Writes a backup onto a drive to make it an exact clone. The backup is checked against its
@@ -303,11 +323,15 @@ The file keeps a note of the drive and how it was connected, and `diff list` and
 `Used with:`). A different drive, or this one after it was written to some other way, is refused. Files from the
 first versions (`FXDIFF01`) must be recreated.
 
-### `diff list <target> --diff FILE [partition]` (alias `diff show`)
+### `diff list <target> --diff FILE [partition] [--full]` (alias `diff show`)
 
 Compares the changes with the drive and lists what was added (`+`), changed (`~`) or removed (`-`). Every file is read
 on both sides, which is the only way to be sure of what differs, so a big drive takes a while. It can be stopped and it
 writes nothing.
+
+Only the contents of files that could differ are read. A file that takes up exactly the same places on both sides, none of
+them in a block the changes file keeps, necessarily has the same contents, and isn't read. `--full` reads everything: much
+slower on a big drive, and it also finds files that can't be read although they didn't change.
 
 ### `diff apply <target> <FILE> <backup> [--confirm "disk 3"] [--yes]`
 
@@ -322,6 +346,19 @@ unexpected. `diff list` says how many blocks are already written. The backup mad
 is then, so keep the one from the first attempt too; the other safe way out is to restore the first backup. Writing
 can't be stopped once it has started, because a half written drive is worse than a finished one. Stopping while the
 backup is made is safe.
+
+### `diff undo <target> <FILE> <backup> [--confirm "disk 3"] [--yes]`
+
+Undoes a `diff apply`: copies back, from the backup made before applying, **only the blocks that were written**, without
+restoring the whole drive. Before writing anything it checks each of those blocks:
+
+- the backup has exactly what was there before the change (by its SHA-256, kept in the changes file), and
+- the drive has that or what the change put there. Anything else was written since, and it is refused.
+
+It also simulates the result and runs `fsck` on it: if it would end up with more errors than before applying, because
+something was written elsewhere on the drive (by the console, for instance), it refuses. The way back is then `restore` with
+the whole backup. The backup has to be the one from the first `diff apply`; one made while going on with an interrupted apply
+won't do. If `undo` is interrupted, run it again. The changes file is kept, so it can be applied again.
 
 ### `diff discard <FILE> [--yes]` (alias `diff drop`)
 
@@ -354,7 +391,7 @@ unmounted from outside. Unmount before you unplug the drive.
 ## Options for every command
 
 Every command that opens a drive or an image takes these (everything except `list`, `format`, `new-image`, `backup`,
-`restore` and `diff discard`; `diff apply` refuses `--offset` and `--size`):
+`rescue`, `restore` and `diff discard`; `diff apply` and `diff undo` refuse `--offset` and `--size`):
 
 - `--diff FILE`: see [Trying things out first](#trying-things-out-first).
 - `--offset POS --size N`: the FATX partition starts at byte `POS` (`0x130EB0000`, `4G` or plain bytes) and is `N`
@@ -416,13 +453,14 @@ sudo freexplorer-rs diff apply disk:sdb ~/try.fxdiff /media/other/before.img --c
 **A drive that is starting to fail: get everything off it**
 
 ```
-sudo freexplorer-rs backup disk:sdb /media/other/xbox.img --tolerate-read-errors --max-unreadable 16M
+sudo freexplorer-rs rescue disk:sdb /media/other/xbox.img
 freexplorer-rs fsck /media/other/xbox.img content
-freexplorer-rs get /media/other/xbox.img content '\Content' ~/rescued --tolerate-read-errors
+freexplorer-rs get /media/other/xbox.img content '\Content' ~/rescued
 freexplorer-rs recover /media/other/xbox.img content --extract ~/recovered
 ```
 
-Work from the backup, not the failing drive, from the second line on.
+If `rescue` stops, run the same command again and it goes on where it was. From the second line on, work from the image,
+not the failing drive.
 
 **A volume that is refused because of structural errors**
 

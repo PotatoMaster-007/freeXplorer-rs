@@ -76,7 +76,7 @@ mount folder that is yours.
 
 ## Checking your build
 
-These three are what has to pass before a change is done, and all three passed in the December 21 review (Rust 1.100 on Linux):
+These three are what has to pass before a change is done, and, according to the [change log](../CHANGES_REVIEW.md), all three pass (Rust 1.100 on Linux):
 
 ```
 cargo fmt --all -- --check
@@ -122,7 +122,7 @@ The repository has four workflows under `.github/workflows/`. On a fork, enable 
 | `fuzz.yml` | Pull requests touching the core or the fuzzing, weekly schedule or manual run | Four `cargo-fuzz` targets with AddressSanitizer: 60 s each on pull requests, 600 s weekly and 60 to 3600 s by hand. The corpus is kept 7 days and crashing inputs 30. |
 | `release.yml` | Push a `v*` tag | Builds six CLI/GUI archives for Linux x86_64/ARM64, Windows x86_64/ARM64, macOS Intel and Apple silicon. Each archive has a SHA-256 checksum and is attached to a GitHub Release. |
 
-The fork's next candidate is `1.0.0-rc.2`; the corresponding tag is `v1.0.0-rc.2`. The `v` belongs to the Git tag, not the Cargo workspace version. The release workflow checks that both versions match and marks tags containing a hyphen as pre-releases. Do not reuse the already published `v1.0.0-rc.1` tag.
+The fork's next candidate is `1.0.0-rc.3`; the corresponding tag is `v1.0.0-rc.3`. The `v` belongs to the Git tag, not the Cargo workspace version. The release workflow checks that both versions match and marks tags containing a hyphen as pre-releases. Do not reuse the already published `v1.0.0-rc.1` tag.
 
 Both Linux release builds use Ubuntu 24.04 (glibc 2.39), so they may not run on distributions with older glibc. Windows executables are not Authenticode-signed; macOS binaries are not code-signed or notarized. Windows may require the Visual C++ Redistributable; WinFsp is needed only for mounting. Linux needs FUSE 3 for mounting, and macOS needs compatible macFUSE components. A successful build does not validate runtime mounting, physical-disk writes or console recognition. Follow the [physical-drive test plan](../PHYSICAL_DISK_TEST_PLAN.md).
 
@@ -142,7 +142,7 @@ Both Linux release builds use Ubuntu 24.04 (glibc 2.39), so they may not run on 
 
 | crate | what it is |
 |---|---|
-| `crates/fx-core` | the block devices, the FATX volume (`fatx/`: reading, writing, `check`, `repair`, `undelete`), the formatter, the Xbox 360 drive and USB stick layouts and scanner (`usb.rs`), backups, copying and extracting files (`transfer.rs`, `extract.rs`) and try-out changes (`overlay.rs`, `changes.rs`). It doesn't know which operating system it's on |
+| `crates/fx-core` | the block devices, the FATX volume (`fatx/`: reading, writing, `check`, `repair`, `undelete`), the formatter, the Xbox 360 drive and USB stick layouts and scanner (`usb.rs`), backups, copying and extracting files (`transfer.rs`, `extract.rs`), rescuing failing drives (`rescue.rs`) and try-out changes (`overlay.rs`, `changes.rs`). It doesn't know which operating system it's on |
 | `crates/fx-platform` | finds and opens the real disks (Windows, Linux, macOS), installs the mounting driver, and ties a drive to a changes file |
 | `crates/fx-mount` | connects a volume to WinFsp, or to FUSE on Linux and macOS |
 | `crates/fx-cli` | the `freexplorer-rs` command |

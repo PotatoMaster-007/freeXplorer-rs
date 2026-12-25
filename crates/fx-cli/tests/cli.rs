@@ -2054,3 +2054,158 @@ fn json_and_questions_dont_go_together() {
     assert_eq!(r.code, 2, "{}{}", r.out, r.err);
     assert!(r.out.is_empty(), "{}", r.out);
 }
+
+/// An image with two folders, changes kept in try-out mode (a file added to `\A` and one
+/// deleted) and applied behind a backup.
+fn applied_changes(dir: &TempDir) -> (PathBuf, PathBuf, PathBuf, Vec<u8>) {
+    let image = volume_image(dir, "v.img");
+    let old = local(dir, "old.bin", &[3; 40_000]);
+    let other = local(dir, "other.bin", &[5; 20_000]);
+    for (file, folder) in [(&old, "\\A"), (&other, "\\B")] {
+        assert_eq!(exec(&["mkdir", s(&image), folder]).code, 0);
+        assert_eq!(exec(&["put", s(&image), s(file), folder]).code, 0);
+    }
+    let before = fs::read(&image).unwrap();
+    let diff = dir.path().join("t.fxdiff");
+    let new = local(dir, "new.bin", &[9; 70_000]);
+    assert_eq!(exec(&["put", s(&image), s(&new), "\\A", "--diff", s(&diff)]).code, 0);
+    assert_eq!(exec(&["rm", s(&image), "\\A\\old.bin", "--diff", s(&diff)]).code, 0);
+    let backup = dir.path().join("before.bak");
+    let r = exec(&["diff", "apply", s(&image), s(&diff), s(&backup), "--yes"]);
+    assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+    assert_ne!(fs::read(&image).unwrap(), before);
+    (image, diff, backup, before)
+}
+
+#[test]
+fn diff_undo_leaves_the_drive_as_it_was_and_the_changes_can_be_applied_again() {
+    let dir = TempDir::new().unwrap();
+    let (image, diff, backup, before) = applied_changes(&dir);
+
+    let r = exec(&["diff", "undo", s(&image), s(&diff), s(&backup), "--yes"]);
+    assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+    assert!(r.out.contains("Undone"), "{}", r.out);
+    assert!(r.out.contains("0 error(s)"), "{}", r.out);
+    assert_eq!(fs::read(&image).unwrap(), before);
+
+    let r = exec(&["diff", "undo", s(&image), s(&diff), s(&backup), "--yes"]);
+    assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+    assert!(r.out.contains("nothing to undo"), "{}", r.out);
+
+    let again = dir.path().join("again.bak");
+    let r = exec(&["diff", "apply", s(&image), s(&diff), s(&again), "--yes"]);
+    assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+}
+
+#[test]
+fn diff_undo_goes_on_from_where_it_was_stopped() {
+    let dir = TempDir::new().unwrap();
+    let (image, diff, backup, before) = applied_changes(&dir);
+    // as if only the first changed block had been copied back
+    let mut bytes = fs::read(&image).unwrap();
+    let saved = fs::read(&backup).unwrap();
+    let first = bytes
+        .chunks(4096)
+        .zip(saved.chunks(4096))
+        .position(|(now, old)| now != old)
+        .unwrap()
+        * 4096;
+    bytes[first..first + 4096].copy_from_slice(&saved[first..first + 4096]);
+    fs::write(&image, bytes).unwrap();
+
+    let r = exec(&["diff", "undo", s(&image), s(&diff), s(&backup), "--yes"]);
+    assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+    assert!(r.out.contains("1 are as they were already"), "{}", r.out);
+    assert_eq!(fs::read(&image).unwrap(), before);
+}
+
+#[test]
+fn diff_undo_refuses_a_drive_that_was_written_to_since() {
+    let dir = TempDir::new().unwrap();
+    let (image, diff, backup, _) = applied_changes(&dir);
+    let later = local(&dir, "later.bin", &[1; 30_000]);
+    assert_eq!(exec(&["put", s(&image), s(&later), "\\"]).code, 0);
+    let written = fs::read(&image).unwrap();
+
+    let r = exec(&["diff", "undo", s(&image), s(&diff), s(&backup), "--yes"]);
+    assert_eq!(r.code, 1, "{}{}", r.out, r.err);
+    assert!(
+        r.err.contains("written to since") || r.err.contains("can't use"),
+        "{}",
+        r.err
+    );
+    assert_eq!(fs::read(&image).unwrap(), written);
+}
+
+#[test]
+fn diff_undo_sees_what_was_written_outside_the_changed_blocks() {
+    let dir = TempDir::new().unwrap();
+    let (image, diff, backup, _) = applied_changes(&dir);
+    // an entry in a folder the changes never touched now points at the clusters of the file
+    // they added: no changed block is different, and taking them off would leave it pointing
+    // at free clusters
+    let mut bytes = fs::read(&image).unwrap();
+    let entry = |bytes: &[u8], name: &[u8]| bytes.windows(name.len()).position(|w| w == name).unwrap() - 2;
+    let added = entry(&bytes, b"new.bin");
+    let untouched = entry(&bytes, b"other.bin");
+    let added_entry: [u8; 8] = bytes[added + 0x2C..added + 0x34].try_into().unwrap();
+    bytes[untouched + 0x2C..untouched + 0x34].copy_from_slice(&added_entry);
+    fs::write(&image, &bytes).unwrap();
+
+    let r = exec(&["diff", "undo", s(&image), s(&diff), s(&backup), "--yes"]);
+    assert_eq!(r.code, 1, "{}{}", r.out, r.err);
+    assert!(r.err.contains("something else on it was written"), "{}", r.err);
+    assert_eq!(fs::read(&image).unwrap(), bytes);
+}
+
+#[test]
+fn diff_undo_refuses_a_backup_that_isnt_from_before_the_changes() {
+    let dir = TempDir::new().unwrap();
+    let (image, diff, _, _) = applied_changes(&dir);
+    let after = dir.path().join("after.bak");
+    fs::copy(&image, &after).unwrap();
+    let now = fs::read(&image).unwrap();
+
+    let r = exec(&["diff", "undo", s(&image), s(&diff), s(&after), "--yes"]);
+    assert_eq!(r.code, 1, "{}{}", r.out, r.err);
+    assert!(r.err.contains("backup doesn't have"), "{}", r.err);
+    assert_eq!(fs::read(&image).unwrap(), now);
+}
+
+#[test]
+fn rescue_copies_a_drive_keeps_a_map_and_the_image_can_be_restored() {
+    let dir = TempDir::new().unwrap();
+    let image = volume_image(&dir, "v.img");
+    let file = local(&dir, "a.bin", &[7; 100_000]);
+    assert_eq!(exec(&["put", s(&image), s(&file), "\\"]).code, 0);
+    let out = dir.path().join("rescued.img");
+    let map = dir.path().join("rescued.img.map");
+
+    let r = exec(&["rescue", s(&image), s(&out), "--reverse", "--retries", "2"]);
+    assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+    assert!(r.out.contains("All of"), "{}", r.out);
+    assert_eq!(fs::read(&out).unwrap(), fs::read(&image).unwrap());
+    assert!(map.is_file());
+
+    let r = exec(&["rescue", s(&image), s(&out)]);
+    assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+    assert!(r.out.contains("going on"), "{}", r.out);
+
+    let target = volume_image(&dir, "other.img");
+    let r = exec(&["restore", s(&out), s(&target), "--yes"]);
+    assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+    assert_eq!(fs::read(&target).unwrap(), fs::read(&image).unwrap());
+}
+
+#[test]
+fn rescue_refuses_to_write_over_a_file_and_says_what_it_doesnt_understand() {
+    let dir = TempDir::new().unwrap();
+    let image = volume_image(&dir, "v.img");
+    let taken = local(&dir, "taken.img", b"keep me");
+    let r = exec(&["rescue", s(&image), s(&taken)]);
+    assert_ne!(r.code, 0, "{}{}", r.out, r.err);
+    assert_eq!(fs::read(&taken).unwrap(), b"keep me");
+
+    let r = exec(&["rescue", s(&image), s(&dir.path().join("x.img")), "--retries", "lots"]);
+    assert_eq!(r.code, 2, "{}{}", r.out, r.err);
+}

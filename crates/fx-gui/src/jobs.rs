@@ -11,7 +11,7 @@ use std::sync::mpsc::Sender;
 
 use fx_core::Error;
 use fx_core::backup::{self, BackupOptions, RestoreOptions};
-use fx_core::changes::{self, ApplyRequest, ApplyStep, ChangeKind, Pending};
+use fx_core::changes::{self, ApplyRequest, ApplyStep, ChangeKind, Pending, Touched};
 use fx_core::copy::{Cancel, Progress};
 use fx_core::device::{Device, FileDevice};
 use fx_core::fatx::{self, FatxVolume, FormatOptions, NodeId};
@@ -1241,13 +1241,19 @@ fn compare_changes(r: &Reporter, source: &SourceRow, form: &ChangesForm) -> Resu
     let identity = identity_of(source, &base)?;
     let overlay = changes::open(base.clone(), &form.file, &identity)?;
     let info = changes::Info::of(&overlay).map_err(|e| Failure::Said(format!("The changes file is stale: {e}")))?;
+    let blocks = overlay.changed_chunks().into_iter().collect();
     let view: Device = Arc::new(overlay);
     let after_part = partition_called(&view, &form.part_id)?;
     let before_part = partition_called(&base, &form.part_id)?;
     let mut before = scanner::open_partition(&base, &before_part, false)?;
     let mut after = scanner::open_partition(&view, &after_part, false)?;
+    let touched = Touched {
+        blocks,
+        before_starts_at: before_part.offset(),
+        after_starts_at: after_part.offset(),
+    };
     let mut shown = 0.0;
-    let found = changes::compare(&mut before, &mut after, &r.cancel, |done, total| {
+    let compared = changes::compare(&mut before, &mut after, Some(&touched), &r.cancel, |done, total| {
         let fraction = done as f64 / total.max(1) as f64;
         // a message for every piece of a big drive would be far more than can be drawn
         if fraction - shown >= 0.005 || done == total {
@@ -1256,6 +1262,7 @@ fn compare_changes(r: &Reporter, source: &SourceRow, form: &ChangesForm) -> Resu
         }
     })?;
 
+    let found = &compared.changes;
     let mut text = String::new();
     for line in info.lines() {
         text.push_str(&format!("{line}\n"));
@@ -1263,7 +1270,7 @@ fn compare_changes(r: &Reporter, source: &SourceRow, form: &ChangesForm) -> Resu
     if found.is_empty() {
         text.push_str("No file or folder changes found.\n");
     } else {
-        for change in &found {
+        for change in found {
             let mark = match change.kind {
                 ChangeKind::Added => "+",
                 ChangeKind::Changed => "~",
@@ -1279,6 +1286,12 @@ fn compare_changes(r: &Reporter, source: &SourceRow, form: &ChangesForm) -> Resu
         info.changed_blocks,
         size::format(info.changed_bytes)
     ));
+    if compared.files_skipped > 0 {
+        text.push_str(&format!(
+            "\n{} file(s) weren't read, as nothing was changed where they are.",
+            compared.files_skipped
+        ));
+    }
     Ok(text)
 }
 

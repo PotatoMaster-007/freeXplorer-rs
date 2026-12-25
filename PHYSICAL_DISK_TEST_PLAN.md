@@ -17,6 +17,9 @@ In addition, this version was tested on Linux with images and simulated devices 
 - Fuzzing (`fuzz/`) of the partition scanner, volume opening/reading/checking/deleted-file search/repair, `.fxdiff` reader and preferences reader: hundreds of thousands of executions found a loop in `recover` when folders pointed to themselves, which was then fixed.
 - Compilation of `fx-core` and `fx-platform` for Windows (`x86_64-pc-windows-msvc`) and macOS (`aarch64-apple-darwin`). The mount layer (WinFsp and macFUSE) and programs depending on it were not compiled for those systems in that source review. Today `ci.yml` is set up to build and test the whole workspace on Linux, Windows and macOS (x86_64 and ARM64); check in the Actions tab that it passes.
 
+`rescue` was tested with a simulated drive and its maps for compatibility with GNU ddrescue 1.27; `diff undo`, only with
+images and simulated devices.
+
 None of the above was tested with genuinely bad sectors, a physical disconnect, or Windows/macOS at runtime. The fork's GitHub Actions workflows now attempt full release builds for six OS/architecture combinations, but a successful build still does not demonstrate runtime mounting or safe physical-drive behavior.
 
 ## Before connecting or modifying the drive
@@ -24,7 +27,7 @@ None of the above was tested with genuinely bad sectors, a physical disconnect, 
 1. Make a complete backup of the original drive. Store the image and its `.sha256` file on another physical disk, not on the Xbox drive being tested. Backup creation verifies the image read by default.
 2. Carefully check the device identifier (`disk:N`, for example `disk:sdb` on Linux). It can change after disconnecting and reconnecting a drive. `.fxdiff` files no longer depend on it, but the command you type still does.
 3. Unmount every Xbox-drive partition from the operating system before opening it for writing. Do not use `--allow-pc-disk` as a routine workaround: it is an exception for drives with mounted volumes, not confirmation that the selected device is correct.
-4. Do not work with a drive that disconnects, reports I/O errors or shows physical-failure symptoms. First preserve a recoverable image, preferably with specialized tools if the drive is failing (see `backup --tolerate-read-errors` below).
+4. Do not work with a drive that disconnects, reports I/O errors or shows physical-failure symptoms. First preserve a recoverable image, preferably with specialized tools if the drive is failing (see `rescue` below).
 
 ## Recommended validation sequence
 
@@ -53,6 +56,10 @@ Use a disposable image, not your physical drive:
 
 ## New recovery features and their limits
 
+- `rescue` gets what can be got off a failing drive into an image and can be stopped and gone on with. It is the first
+  choice for a damaged drive. The image stays marked incomplete while anything is missing. Keep it on another physical drive.
+- `diff undo` copies back only the blocks `diff apply` wrote. It refuses if the drive was written to since; the way back is
+  then `restore` with the whole backup.
 - `backup --tolerate-read-errors` can recover readable sectors and report unreadable ones, but replaces damaged ranges with zeros. It uses two passes: first sectors that can be read normally, then unreadable areas sector by sector. It keeps `.bad-sectors.txt` next to the image. It stops and deletes its output if 64 MiB in a row are unreadable (change this with `--max-unreadable`), which usually indicates a loose cable or an unresponsive drive. It can take a very long time on a failing disk and can be cancelled at any time.
 - The CLI refuses to restore an incomplete backup unless `--allow-incomplete` is provided. The GUI accepts one only if you explicitly select its checkbox.
 - `get --tolerate-read-errors` does the same for file ranges, not directory or metadata errors, and also uses the `--max-unreadable` limit.
@@ -69,12 +76,19 @@ Do all of this with `new-image` or a backup copy, never with the only copy of yo
 3. **Unreadable root.** Damage a root entry in the same way. `fsck --fix` should offer to mark entries only, never remove the root, and `--auto` should repair it.
 4. **`recover`.** Use `rm` to delete several files of different sizes from an otherwise untouched image, and do not write anything afterward. `recover test.img content` should list them as `intact`; `--extract folder` should copy them with a `recovery-report.txt`, and their hashes should match the originals. Then write new files and repeat: overwritten files should change to `scattered`, `contested` or `lost`. `recover` must never write to the image (compare the image's `.sha256` before and after).
 5. After any repair, run a full `fsck`. If the volume is intended for a console, check that the console recognizes it before trusting it.
+6. `diff undo`. Apply changes to a disposable image with `diff apply` and keep the backup it makes. Then
+   `diff undo test.img changes.fxdiff backup.img --yes` must leave the image with the same SHA-256 as before applying.
+   Repeat, but write something to the image before undoing: it must refuse without writing anything.
+7. `rescue`. `rescue test.img copy.img` on a healthy image must give a copy with the same SHA-256 and leave the map
+   `copy.img.map`. Stop it with Ctrl+C on a large image and run the same command again: it must go on where it was.
 
 ## Operations that must remain experimental
 
 Until they have been explicitly tested with disposable physical drives and the results verified in an Xbox 360, avoid:
 
 - Formatting partitions on an original drive.
+- Running `diff undo` on a physical drive, or relying on `rescue` with a failing drive as the only possible copy without
+  first seeing how it behaves with your adapter.
 - Running `fsck --fix --yes` on a drive written by another tool: FATXplorer allows folders with more than 4096 entries, and `--yes` would agree to cut them. Run `fsck` without `--fix` first.
 - Restoring an image to a physical drive.
 - Running `fsck --fix` directly on the only copy of your data, especially accepting “Take the folder out instead?” or “End it after the first 4096?” on a real drive: the names inside will be lost.

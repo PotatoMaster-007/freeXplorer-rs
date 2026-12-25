@@ -2,9 +2,16 @@
 
 [English](CHANGES_REVIEW.md) · **Español**
 
-Esta revisión prepara la siguiente candidata del fork, **1.0.0-rc.2**. La etiqueta `v1.0.0-rc.1` ya publicada debe permanecer intacta; por eso esta integración utiliza un número de candidata nuevo.
+Esta revisión prepara la siguiente candidata del fork, **1.0.0-rc.3**. Las etiquetas ya publicadas deben permanecer intactas; por eso esta integración utiliza un número de candidata nuevo.
 
 Esta copia incorpora correcciones y mejoras al código fuente. No significa que se haya certificado el programa para todas las unidades físicas: nada se probó con un disco Xbox 360 real. Sí se ejecutaron, con Rust 1.100 en Linux, `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` y `cargo test --workspace`, y las tres pasan. Está declarado Rust 1.95 como versión mínima porque lo exige egui 0.37.
+
+## Cambios de 1.0.0-rc.3
+
+- **`diff undo`** (`changes.rs`, `overlay.rs`): copia de vuelta solo los bloques que `diff apply` escribió. Cada uno se comprueba contra el SHA-256 original guardado en el archivo de cambios, el disco no puede haber cambiado, y antes de escribir se simula el resultado y se le pasa `fsck`. Se puede continuar si se interrumpe.
+- **`diff list` rápido:** no lee un archivo si ocupa las mismas posiciones en los dos lados y ninguna está en un bloque del archivo de cambios. Una prueba de 300 rondas al azar compara su resultado con el de leerlo todo, e incluye reescrituras con la misma fecha, entradas intercambiadas y cadenas cruzadas. `--full` recupera el comportamiento anterior. La ventana usa el modo rápido.
+- **`rescue`** (`rescue.rs`): imagen de un disco que falla al estilo GNU `ddrescue`, con mapa en su formato, reanudación, `--retries` y `--reverse`. La imagen queda marcada como incompleta hasta terminar sin sectores malos.
+- Además, de las revisiones anteriores de esta candidata: restaurar borrados en su sitio, recuperación desde la ventana, `--json`, API tipada en `fx-core`, explorador en la ventana y la corrección de las entradas que reaparecían.
 
 ## Actualización de la documentación (24 de diciembre de 2026)
 
@@ -18,6 +25,8 @@ Solo cambian archivos Markdown; el código no se tocó ni se compiló. Se contra
 - La guía de compilación clonaba el repositorio original en lugar del fork.
 - La comparativa incorpora FATXplorer (desde su información pública) y la posible integración con xdvdfs.
 - 25 de diciembre: se anotan como pendiente las particiones de caché y se documentan los caracteres válidos en una 360.
+- Combinado con la 1.0.0-rc.3: el plan de pruebas físicas incorpora `rescue` y `diff undo`, y la guía de la ventana la
+  comparación rápida.
 
 ## Estado de la lista de trabajo
 
@@ -31,14 +40,14 @@ Solo cambian archivos Markdown; el código no se tocó ni se compiló. Se contra
 | 3. Pruebas con sectores de 4096 (`.fxdiff`, respaldo, restauración, `put`, `get`) | hecho, también a través de los comandos reales de la CLI (con un gancho que solo existe en las pruebas) |
 | 4. Tamaño de sector fuera de la identidad del `.fxdiff` | hecho, los archivos antiguos se siguen abriendo |
 | 5. Salida `--json` | hecho en `list`, `info`, `fsck` y `diff list` |
-| 6. `diff undo` | pendiente |
+| 6. `diff undo` | hecho |
 | 7. Fuzzing con `cargo-fuzz` | hecho (cuatro objetivos), con un fallo real corregido |
 | Reducir la superficie `unsafe` de Windows | hecho: Win32 de alto nivel, Registro, carga de DLL y UAC usan envoltorios seguros; quedan 10 expresiones FFI `unsafe` explícitas en tres áreas específicas de Windows |
 | 8. API tipada en `fx-core` para revisar, aplicar y descartar | hecho: `fx-core/src/changes.rs` y `transfer.rs`; la ventana ya no lee texto de la línea de comandos |
 | 9. Ayudante con privilegios (polkit/`pkexec`) para la ventana | pendiente (el uso con grupo y regla udev cubre la necesidad de fondo) |
 | 10. `fsck --fix` de verdad | hecho: cadenas, tamaños, compartidos, huérfanos a `lost_found`, y carpetas ilegibles (marcar entradas, terminar en 4096, sacar la carpeta con nota); con pruebas de daños aleatorios |
-| 11. `diff list` rápido | pendiente (hoy lee y hashea todos los archivos de las dos versiones) |
-| 12. Recuperación al estilo `ddrescue` | parcial: dos pasadas, informe de sectores y tope; faltan fichero de mapa para reanudar, reintentos configurables, lectura inversa y más pasadas |
+| 11. `diff list` rápido | hecho: solo lee lo que puede diferir; `--full` lo lee todo |
+| 12. Recuperación al estilo `ddrescue` | hecho como `rescue`; probado con un disco simulado y la compatibilidad de mapas con GNU ddrescue 1.27, no con un disco que falle de verdad |
 | 13. Orden de escritura del volumen con barreras y bloques de 4096 | pendiente |
 | 14. Explorador integrado | explorador hecho (*Browse...*); `fsck --fix`, `get` tolerante, crear carpeta y mover siguen solo en la línea de comandos |
 | 15. Posible integración con [xdvdfs](https://github.com/antangelo/xdvdfs) para discos de juego de Xbox clásico y Xbox 360 | por estudiar; alcance e ideas en la [comparativa](docs/es/COMPARATIVA.md#posible-integración-con-xdvdfs) |

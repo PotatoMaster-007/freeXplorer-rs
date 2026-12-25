@@ -7,14 +7,14 @@ cada una, cómo lo hace, qué le falta, y qué no tiene ninguna. Revisada el 21 
 FATX, del original y de esta versión, y contra la página de FATX de la wiki de free60. Actualizada el 24 de diciembre de
 2026: se añadió FATXplorer a partir de su información pública, se volvió a contrastar esta versión con su código y se
 volvió a consultar free60. El 25 se revisaron los caracteres permitidos en un nombre y se anotaron las particiones de
-caché. Las columnas de FATX y del original son las de la revisión del 21.
+caché, y se incorporó la 1.0.0-rc.3. Las columnas de FATX y del original son las de la revisión del 21.
 
 - **FATX** es el proyecto de SourceForge de Christophe Duverger, versión 1.20 (4 de noviembre de 2026).
 - **FATXplorer** es la aplicación de Eaton Works, de pago y de código cerrado. Se distribuye como 2.5 y como beta 3.0 (la
   que su autor recomienda). La última versión publicada al escribir esto es la 3.0.0.27459 (beta 37 hotfix 3,
   16 de noviembre de 2026).
 - **freeXplorer-rs original** es el repositorio de GitHub `AlvaroEPena/freeXplorer-rs`, versión 1.0.0.
-- **Esta versión** es este fork, versión 1.0.0-rc.2, con todo lo hecho hasta ahora (ver
+- **Esta versión** es este fork, versión 1.0.0-rc.3, con todo lo hecho hasta ahora (ver
   [CHANGES_REVIEW.md](../../CHANGES_REVIEW.md)).
 
 ## Cómo leer esto, y de dónde sale cada dato
@@ -38,9 +38,9 @@ caché. Las columnas de FATX y del original son las de la revisión del 21.
   anuncios. Ahí ✅ significa «el autor lo anuncia», no «comprobado».
 - **Original:** leí su código fuente completo, lo compilé y ejecuté sus 225 pruebas (todas pasan) en Linux x86_64 con Rust
   1.100.1. Lo que marco ❌ en su columna lo comprobé en el código: no existe el comando, la opción ni el módulo.
-- **Esta versión:** compilada con `--locked`; `cargo fmt --check` y `cargo clippy -D warnings` no dan avisos; sus 552
-  pruebas pasan (datos de la revisión del 21 de diciembre). El 24 de diciembre solo se leyó el código, sin compilarlo ni
-  ejecutarlo; sus atributos `#[test]` fuera de Windows siguen sumando 552. Todo lo que pongo ✅ está respaldado por
+- **Esta versión:** compilada con `--locked`; `cargo fmt --check` y `cargo clippy -D warnings` no dan avisos; sus 570
+  pruebas pasan (datos de la revisión de esta candidata). Al actualizar la documentación solo se leyó el código, sin
+  compilarlo ni ejecutarlo; sus atributos `#[test]` fuera de Windows suman 570. Todo lo que pongo ✅ está respaldado por
   pruebas o por el código. **Nada se probó con un disco real**; lo que el autor afirma haber probado en hardware (README)
   lo cito como suyo.
 - **free60:** la página [FATX](https://free60.org/System-Software/Systems/FATX) de la wiki. Es una wiki de la comunidad,
@@ -66,7 +66,7 @@ Todos los enlaces están reunidos en la [sección 9](#9-fuentes-y-enlaces).
 
 ## 1. Identidad
 
-|  | FATX 1.20 | FATXplorer (3.0 beta / 2.5) | freeXplorer-rs original 1.0.0 | Esta versión 1.0.0-rc.2 |
+|  | FATX 1.20 | FATXplorer (3.0 beta / 2.5) | freeXplorer-rs original 1.0.0 | Esta versión 1.0.0-rc.3 |
 |---|---|---|---|---|
 | Autor / origen | Christophe Duverger (SourceForge) | Eaton Works | AlvaroEPena (GitHub) | partiendo del original (AlvaroEPena) |
 | Lenguaje | C++ (C++26, CMake 3.30) | .NET (la beta 3.0 usa .NET 10; la 2.5, .NET Framework); código no publicado | Rust | Rust (necesita 1.95 o más) |
@@ -154,6 +154,7 @@ Todos los enlaces están reunidos en la [sección 9](#9-fuentes-y-enlaces).
 | No guarda las partes vacías | ❌ | ❔ | ✅ (`--no-sparse` para guardarlas) | ✅ (`--no-sparse` para guardarlas) |
 | Restaurar a otro disco | ❌ | ✅ (no documenta requisitos de tamaño) | ✅ `restore`, `--keep-header`; exige que el destino no sea menor | ✅ igual |
 | Disco que falla: seguir y avisar | ❌ | 🟡 *Recovery Mode* (3.0) intenta sortear el daño para cargar el disco; no documenta copias marcadas como incompletas | ❌ | ✅ `--tolerate-read-errors` en dos pasadas, informe de sectores ilegibles, copia marcada como incompleta, tope de lo ilegible |
+| Imagen reanudable de un disco que falla (mapa, reintentos, lectura inversa) | ❌ | ❔ (no documenta una imagen reanudable) | ❌ | ✅ `rescue`, con mapas en el formato de GNU ddrescue |
 | Entre unidades de 512 y de 4096 | ❌ | ❔ | 🟡 (el código trata sectores sueltos; sin pruebas que lo cubran) | ✅ probado en los dos sentidos |
 
 ### Comprobar y reparar
@@ -194,7 +195,7 @@ Todos los enlaces están reunidos en la [sección 9](#9-fuentes-y-enlaces).
 | Aplicarlo al disco | ❔ (no encontré ningún programa que lo aplique) | ❔ | ❌ | ✅ `diff apply`, tras una copia verificada de todo el disco; se puede reanudar si se corta |
 | Descartarlo | ❔ | ❔ | ❌ | ✅ `diff discard` |
 | Sirve para el mismo disco por otro puerto o adaptador (512/4096) | ❔ | ❔ | ❌ | ✅ |
-| Deshacer lo aplicado | ❔ | ❔ | ❌ | ❌ (pendiente) |
+| Deshacer lo aplicado | ❔ | ❔ | ❌ | ✅ `diff undo`: solo los bloques escritos, desde la copia previa |
 
 ### Seguridad
 
@@ -210,7 +211,7 @@ Todos los enlaces están reunidos en la [sección 9](#9-fuentes-y-enlaces).
 
 |  | FATX | FATXplorer | Original | Esta versión |
 |---|---|---|---|---|
-| Pruebas | ✅ 581 casos (googletest, 9 archivos en `tests/`) y guiones de integración | ❔ (código cerrado) | ✅ 225 (núcleo 158, CLI 27, plataforma 22, ventana 14, montaje 4) | ✅ 552 (núcleo 344, CLI 99, montaje 31, plataforma 30, ventana 48) |
+| Pruebas | ✅ 581 casos (googletest, 9 archivos en `tests/`) y guiones de integración | ❔ (código cerrado) | ✅ 225 (núcleo 158, CLI 27, plataforma 22, ventana 14, montaje 4) | ✅ 570 (núcleo 355, CLI 106, montaje 31, plataforma 30, ventana 48) |
 | Análisis de memoria y concurrencia | ✅ cobertura, código muerto, sanitizadores, memcheck, helgrind, drd | ❔ | n.a. (Rust) | n.a. (Rust) |
 | Código `unsafe` | n.a. (C++) | ❔ | 25 bloques, también en Linux y macOS; sin `forbid`/`deny(unsafe_code)` | 10 bloques, todos solo de Windows y aislados; el resto de los crates lo prohíbe el compilador (`forbid`/`deny(unsafe_code)`) |
 | Fuzzing | ❔ | ❔ | ❌ | ✅ `cargo-fuzz`: escáner, volumen (con reparación), lector de cambios y de preferencias; encontró y corrigió un bucle real |
@@ -256,7 +257,7 @@ Brechas honestas, para no dar por hecho que esta versión lo cubre todo.
     fragmentación (de pago).
 
 Al revés, su material público no documenta Linux ni macOS, línea de comandos, un modo de prueba con revisión, copias con
-suma de comprobación ni reparación de la FAT.
+suma de comprobación, imágenes reanudables de un disco que falla ni reparación de la FAT.
 
 ## 4. Lo que esta versión añade
 
@@ -275,6 +276,7 @@ sección 3; por ejemplo, también abre memorias USB y recupera desde una ventana
   sin niveles; el original no recupera).
 - **Recuperar desde una ventana**, y restaurar solo lo que se marque, ensayándolo antes si se quiere con el modo de prueba
   (ninguno de los otros dos).
+- **`rescue`**, una imagen reanudable al estilo `ddrescue`, y **`diff undo`** para deshacer lo aplicado (ninguno de los otros dos).
 - **Copias de seguridad que toleran un disco que falla**, marcadas como incompletas, y restauración que se niega a clonar
   una copia incompleta sin que se acepte (ninguno de los otros dos).
 - **`get` tolerante a sectores ilegibles**, con el sector pedido una sola vez (ninguno de los otros dos).
@@ -312,10 +314,7 @@ No publica una lista de tareas. Lo que sí dice: la beta 3.0 todavía no trae la
 
 | punto | estado |
 |---|---|
-| `diff undo` (deshacer lo aplicado copiando de vuelta solo lo cambiado) | pendiente |
 | Ayudante con privilegios (polkit/`pkexec`) para la ventana | pendiente (el grupo y la regla `udev` cubren la necesidad) |
-| `diff list` rápido (saltar archivos que no tocan bloques cambiados) | pendiente (hoy lee todo) |
-| Recuperación estilo `ddrescue`: mapa para reanudar, reintentos, lectura inversa, más pasadas | parcial (dos pasadas, informe, tope) |
 | Orden de escritura del volumen con barreras y bloques de 4096 | pendiente |
 | En la ventana: `fsck --fix`, crear carpetas, mover, renombrar y copiar tolerando sectores ilegibles | pendiente |
 | Posible integración con [xdvdfs](https://github.com/antangelo/xdvdfs) para discos de juego de Xbox clásico y Xbox 360 | por estudiar (añadido el 24 de diciembre; mira abajo) |
@@ -461,7 +460,7 @@ esfuerzo; ninguna se ha empezado.
 | copiar juegos a un disco y asegurarte de que llegaron | esta versión (`put --verify`) o el original |
 | trabajar con una memoria USB, una unidad de memoria o un disco de kit | esta versión o FATX (el original no los abre) |
 | probar un cambio antes de escribirlo en el disco real | esta versión (`--diff`, `diff list`, `diff apply`) |
-| sacar tus datos de un disco que falla | esta versión (`backup --tolerate-read-errors`, `get --tolerate-read-errors`) |
+| sacar tus datos de un disco que falla | esta versión (`rescue`, `backup --tolerate-read-errors`, `get --tolerate-read-errors`) |
 | reparar un volumen dañado | esta versión (`fsck --fix`) o FATX (`fsck.fatx`); en un disco real, copia primero |
 | recuperar un archivo que borraste | esta versión (`recover --extract` o `--restore`, o la ventana, con niveles de confianza) FATX (`unrm.fatx`; para verlos en el explorador, `fusefatx -r`) o la *Recovery View* de FATXplorer 2.5 |
 | montar en Linux solo con la línea de comandos y sin más | FATX (`fusefatx`) o esta versión (`mount`) |

@@ -6,14 +6,14 @@ Four tools for working with Xbox 360 (FATX/XTAF) drives from a PC, side by side:
 it is missing, and what none of them has. Reviewed on December 21, 2026 against the code of FATX, the original and this
 version, and against the FATX page of the free60 wiki. Updated on December 24, 2026: FATXplorer was added from its public
 information, this version was checked against its code again and free60 was consulted again. On the 25th the characters
-allowed in a name were reviewed and the cache partitions were noted. The FATX and original columns are those of the
-December 21 review.
+allowed in a name were reviewed, the cache partitions were noted and 1.0.0-rc.3 was brought in. The FATX and original
+columns are those of the December 21 review.
 
 - **FATX** is Christophe Duverger's SourceForge project, version 1.20 (November 4, 2026).
 - **FATXplorer** is Eaton Works' paid, closed-source application. It ships as 2.5 and as a 3.0 beta (the one its author
   recommends). The latest release at the time of writing is 3.0.0.27459 (beta 37 hotfix 3, November 16, 2026).
 - **Original freeXplorer-rs** is the GitHub repository `AlvaroEPena/freeXplorer-rs`, version 1.0.0.
-- **This version** is this fork, version 1.0.0-rc.2, with everything completed so far (see
+- **This version** is this fork, version 1.0.0-rc.3, with everything completed so far (see
   [CHANGES_REVIEW.md](../CHANGES_REVIEW.md)).
 
 ## How to read this, and where the information comes from
@@ -36,9 +36,9 @@ December 21 review.
   There ✅ means “the author says so”, not “verified”.
 - **Original:** I read its complete source code, built it and ran its 225 tests (all pass) on Linux x86_64 with Rust
   1.100.1. Every ❌ in its column was checked in the code: the command, option or module does not exist.
-- **This version:** built with `--locked`; `cargo fmt --check` and `cargo clippy -D warnings` give no warnings; its 552
-  tests pass (figures from the December 21 review). On December 24 the code was only read, not built or run; its
-  non-Windows `#[test]` attributes still add up to 552. Every ✅ is backed by tests or by the code. **No physical drive
+- **This version:** built with `--locked`; `cargo fmt --check` and `cargo clippy -D warnings` give no warnings; its 570
+  tests pass (figures from this candidate's review). While updating the documentation the code was only read, not built
+  or run; its non-Windows `#[test]` attributes add up to 570. Every ✅ is backed by tests or by the code. **No physical drive
   was tested**; statements about hardware testing (README) are quoted as the author's own.
 - **free60:** the [FATX](https://free60.org/System-Software/Systems/FATX) page of the wiki. It is a community wiki, not
   an official specification, and it marks several fields with `?` itself. I use it to cross-check the three programs in
@@ -63,7 +63,7 @@ All the links are gathered in [section 9](#9-sources-and-links).
 
 ## 1. Identity
 
-|  | FATX 1.20 | FATXplorer (3.0 beta / 2.5) | original freeXplorer-rs 1.0.0 | This version 1.0.0-rc.2 |
+|  | FATX 1.20 | FATXplorer (3.0 beta / 2.5) | original freeXplorer-rs 1.0.0 | This version 1.0.0-rc.3 |
 |---|---|---|---|---|
 | Author / origin | Christophe Duverger (SourceForge) | Eaton Works | AlvaroEPena (GitHub) | based on the original (AlvaroEPena) |
 | Language | C++ (C++26, CMake 3.30) | .NET (the 3.0 beta uses .NET 10, 2.5 uses .NET Framework); source not published | Rust | Rust (needs 1.95 or newer) |
@@ -151,6 +151,7 @@ All the links are gathered in [section 9](#9-sources-and-links).
 | Doesn't store the empty parts | ❌ | ❔ | ✅ (`--no-sparse` stores them) | ✅ (`--no-sparse` stores them) |
 | Restore to another drive | ❌ | ✅ (size requirements not documented) | ✅ `restore`, `--keep-header`; requires the target not to be smaller | ✅ the same |
 | Failing drive: carry on and warn | ❌ | 🟡 *Recovery Mode* (3.0) tries to work around damage to load the drive; no incomplete-copy marking documented | ❌ | ✅ `--tolerate-read-errors` in two passes, report of unreadable sectors, copy marked incomplete, a cap on the unreadable |
+| Resumable image of a failing drive (map, retries, reverse reading) | ❌ | ❔ (no resumable image documented) | ❌ | ✅ `rescue`, with maps in GNU ddrescue's format |
 | Between 512 and 4096 drives | ❌ | ❔ | 🟡 (the code handles single sectors; no tests cover it) | ✅ tested both ways |
 
 ### Check and repair
@@ -191,7 +192,7 @@ All the links are gathered in [section 9](#9-sources-and-links).
 | Apply it to the drive | ❔ (I found no program that applies it) | ❔ | ❌ | ✅ `diff apply`, after a verified copy of the whole drive; can be resumed if cut off |
 | Discard it | ❔ | ❔ | ❌ | ✅ `diff discard` |
 | Works for the same drive through another port or adapter (512/4096) | ❔ | ❔ | ❌ | ✅ |
-| Undo what was applied | ❔ | ❔ | ❌ | ❌ (pending) |
+| Undo what was applied | ❔ | ❔ | ❌ | ✅ `diff undo`: only the written blocks, from the earlier backup |
 
 ### Safety
 
@@ -207,7 +208,7 @@ All the links are gathered in [section 9](#9-sources-and-links).
 
 |  | FATX | FATXplorer | Original | This version |
 |---|---|---|---|---|
-| Tests | ✅ 581 cases (googletest, 9 files in `tests/`) and integration scripts | ❔ (closed source) | ✅ 225 (core 158, CLI 27, platform 22, GUI 14, mount 4) | ✅ 552 (core 344, CLI 99, mount 31, platform 30, GUI 48) |
+| Tests | ✅ 581 cases (googletest, 9 files in `tests/`) and integration scripts | ❔ (closed source) | ✅ 225 (core 158, CLI 27, platform 22, GUI 14, mount 4) | ✅ 570 (core 355, CLI 106, mount 31, platform 30, GUI 48) |
 | Memory and concurrency analysis | ✅ coverage, dead code, sanitizers, memcheck, helgrind, drd | ❔ | n.a. (Rust) | n.a. (Rust) |
 | `unsafe` code | n.a. (C++) | ❔ | 25 blocks, also on Linux and macOS; no `forbid`/`deny(unsafe_code)` | 10 blocks, all Windows-only and isolated; the compiler forbids it in the rest of the crates (`forbid`/`deny(unsafe_code)`) |
 | Fuzzing | ❔ | ❔ | ❌ | ✅ `cargo-fuzz`: scanner, volume (with repair), changes-file reader and settings reader; found and fixed a real loop |
@@ -251,7 +252,7 @@ Honest gaps, so nobody assumes this version covers everything.
 10. **Low-level tools** (2.5): sectors, clusters, backup of the FAT or boot sector, and fragmentation analysis (paid).
 
 The other way round, its public material does not document Linux or macOS, a command line, a try-out mode with review,
-checksummed backups or FAT repair.
+checksummed backups, resumable images of a failing drive or FAT repair.
 
 ## 4. What this version adds
 
@@ -270,6 +271,7 @@ also opens USB sticks and recovers from a window).
   without levels; the original doesn't recover).
 - **Recovering from a window**, restoring only what you tick, rehearsed first in try-out mode if you like (neither of the
   other two).
+- **`rescue`**, a resumable `ddrescue`-style image, and **`diff undo`** to take back what was applied (neither of the other two).
 - **Backups that tolerate a failing drive**, marked incomplete, and a restore that refuses to clone an incomplete copy
   unless you accept it (neither of the other two).
 - **`get` that tolerates unreadable sectors**, asking for each sector once (neither of the other two).
@@ -309,10 +311,7 @@ It publishes no task list. What it does say: the 3.0 beta does not have the *Too
 
 | item | status |
 |---|---|
-| `diff undo` (undo what was applied by copying back only what changed) | pending |
 | A privileged helper (polkit/`pkexec`) for the window | pending (the group and the `udev` rule cover the need) |
-| A fast `diff list` (skip files that don't touch changed blocks) | pending (today it reads everything) |
-| `ddrescue`-style recovery: a map to resume, retries, reverse reading, more passes | partial (two passes, report, cap) |
 | Volume write ordering with barriers, and 4096-byte blocks | pending |
 | In the window: `fsck --fix`, new folders, move, rename and copying that tolerates unreadable sectors | pending |
 | Possible [xdvdfs](https://github.com/antangelo/xdvdfs) integration for original Xbox and Xbox 360 game discs | to be studied (added December 24; see below) |
@@ -457,7 +456,7 @@ effort; none has been started.
 | copy games to a drive and make sure they arrived | this version (`put --verify`) or the original |
 | work with a USB stick, a memory unit or a devkit drive | this version or FATX (the original doesn't open them) |
 | try a change before writing it to the real drive | this version (`--diff`, `diff list`, `diff apply`) |
-| get your data off a failing drive | this version (`backup --tolerate-read-errors`, `get --tolerate-read-errors`) |
+| get your data off a failing drive | this version (`rescue`, `backup --tolerate-read-errors`, `get --tolerate-read-errors`) |
 | repair a damaged volume | this version (`fsck --fix`) or FATX (`fsck.fatx`); on a real drive, copy first |
 | recover a file you deleted | this version (`recover --extract` or `--restore`, or the window, with confidence levels) FATX (`unrm.fatx`; to see them in the file explorer, `fusefatx -r`) or the FATXplorer 2.5 *Recovery View* |
 | mount on Linux from the command line and nothing more | FATX (`fusefatx`) or this version (`mount`) |

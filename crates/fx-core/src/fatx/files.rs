@@ -164,6 +164,32 @@ impl FatxVolume {
 
     // ---- allocation ----
 
+    /// Where the contents of a file are on the device of the volume, as pieces of (offset,
+    /// length) in the order they are read. None if its chain of clusters is shorter than its
+    /// size says.
+    pub fn extents(&mut self, file: NodeId) -> Result<Option<Vec<(u64, u64)>>> {
+        self.require_file(file)?;
+        self.require_live(file)?;
+        let cs = self.geometry.cluster_size as u64;
+        let clusters = self.nodes[file.0].size.div_ceil(cs);
+        if clusters == 0 {
+            return Ok(Some(Vec::new()));
+        }
+        self.ensure_map(file)?;
+        let map = self.nodes[file.0].map.as_ref().expect("just made");
+        let mut pieces = Vec::new();
+        let mut at = 0u64;
+        while at < clusters {
+            let Some((cluster, run)) = map.find(at) else {
+                return Ok(None);
+            };
+            let take = run.min(clusters - at);
+            pieces.push((self.geometry.cluster_offset(cluster), take * cs));
+            at += take;
+        }
+        Ok(Some(pieces))
+    }
+
     pub(super) fn ensure_map(&mut self, id: NodeId) -> Result<()> {
         if self.nodes[id.0].map.is_none() {
             let map = self.build_map(id)?;

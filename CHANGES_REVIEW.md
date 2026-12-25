@@ -2,7 +2,14 @@
 
 **English** · [Español](CHANGES_REVIEW.es.md)
 
-This fork's next release candidate is **1.0.0-rc.2**. The previously published `v1.0.0-rc.1` tag must remain unchanged; this revision therefore uses a new candidate number. This copy includes source-code fixes and improvements. It does not certify the program for every physical drive: no Xbox 360 disk was tested as part of this review. The project reports that, on Linux with Rust 1.100, `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --workspace` all passed. Rust 1.95 is the declared minimum because egui 0.37 requires it.
+This fork's next release candidate is **1.0.0-rc.3**. Tags already published must remain unchanged; this revision therefore uses a new candidate number. This copy includes source-code fixes and improvements. It does not certify the program for every physical drive: no Xbox 360 disk was tested as part of this review. The project reports that, on Linux with Rust 1.100, `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --workspace` all passed. Rust 1.95 is the declared minimum because egui 0.37 requires it.
+
+## Changes in 1.0.0-rc.3
+
+- **`diff undo`** (`changes.rs`, `overlay.rs`): copies back only the blocks `diff apply` wrote. Each is checked against the original SHA-256 kept in the changes file, the drive must not have changed, and the result is simulated and run through `fsck` before writing. It can be gone on with if interrupted.
+- **Fast `diff list`:** a file isn't read if it takes up the same places on both sides and none is in a block of the changes file. A 300-round random test compares its answer with reading everything, including rewrites that keep the date, traded entries and crossed chains. `--full` gives the earlier behaviour. The window uses the fast way.
+- **`rescue`** (`rescue.rs`): an image of a failing drive the GNU `ddrescue` way, with a map in its format, resuming, `--retries` and `--reverse`. The image is marked incomplete until it finishes without bad sectors.
+- Also, from earlier work in this candidate: restoring deleted files in place, recovery from the window, `--json`, a typed API in `fx-core`, an explorer in the window and the fix for entries that showed up again.
 
 ## Documentation update (December 24, 2026)
 
@@ -16,6 +23,8 @@ Only Markdown files changed; the code was neither touched nor built. The documen
 - Work-list items 8 and 14 were shown as pending here but are done.
 - The comparison now covers FATXplorer (from its public information) and the possible xdvdfs integration.
 - December 25: the cache partitions are noted as pending and the characters valid on a 360 are documented.
+- Merged with 1.0.0-rc.3: the physical-drive test plan now covers `rescue` and `diff undo`, and the window guide the
+  fast comparison.
 
 ## Work-list status
 
@@ -29,14 +38,14 @@ Only Markdown files changed; the code was neither touched nor built. The documen
 | 3. Tests with 4096-byte sectors (`.fxdiff`, backup, restore, `put`, `get`) | done, including real CLI commands through a test-only hook |
 | 4. Remove sector size from `.fxdiff` identity | done; older files still open |
 | 5. `--json` output | done for `list`, `info`, `fsck` and `diff list` |
-| 6. `diff undo` | pending |
+| 6. `diff undo` | done |
 | 7. `cargo-fuzz` fuzzing | done (four targets); one real bug was found and fixed |
 | Reduce Windows `unsafe` surface | done: high-level Win32, Registry, DLL-loading and UAC operations use safe wrappers; 10 explicit FFI `unsafe` expressions remain in three Windows-specific areas |
 | 8. Typed `fx-core` API for review, apply and discard | done: `fx-core/src/changes.rs` and `transfer.rs`; the GUI no longer reads command-line text |
 | 9. Privilege helper (`polkit`/`pkexec`) for the GUI | pending (group access and the udev rule cover the underlying need) |
 | 10. Functional `fsck --fix` | done: chains, sizes, shared clusters, orphans moved to `lost_found`, and unreadable folders (mark entries, truncate at 4096, or remove the folder with a note); random-damage tests included |
-| 11. Faster `diff list` | pending (currently reads and hashes all files in both versions) |
-| 12. `ddrescue`-style recovery | partial: two passes, sector report and limit; a resumable map file, configurable retries, reverse reading and more passes are still missing |
+| 11. Fast `diff list` | done: only reads what could differ; `--full` reads everything |
+| 12. `ddrescue`-style recovery | done as `rescue`; tested with a simulated drive and map compatibility with GNU ddrescue 1.27, not with a really failing drive |
 | 13. Volume write ordering with barriers and 4096-byte blocks | pending |
 | 14. Integrated file browser | browser done (*Browse...*); `fsck --fix`, tolerant `get`, new folder and move remain command-line only |
 | 15. Possible [xdvdfs](https://github.com/antangelo/xdvdfs) integration for original Xbox and Xbox 360 game discs | to be studied; scope and ideas in the [comparison](docs/COMPARISON.md#possible-xdvdfs-integration) |

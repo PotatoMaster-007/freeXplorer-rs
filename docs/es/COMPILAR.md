@@ -76,7 +76,7 @@ sistemas de archivos montados, que toma por un disco del PC. `list --scan` solo 
 
 ## Comprobar tu compilación
 
-Estas tres son lo que tiene que pasar para dar un cambio por hecho, y las tres pasaron en la revisión del 21 de diciembre (Rust 1.100 en Linux):
+Estas tres son lo que tiene que pasar para dar un cambio por hecho, y, según el [registro de cambios](../../CHANGES_REVIEW.es.md), las tres pasan (Rust 1.100 en Linux):
 
 ```
 cargo fmt --all -- --check
@@ -123,7 +123,7 @@ El repositorio tiene cuatro workflows en `.github/workflows/`. En un fork, activ
 | `fuzz.yml` | Pull request que toque el núcleo o el fuzzing, programación semanal o ejecución manual | Cuatro objetivos `cargo-fuzz` con AddressSanitizer: 60 s cada uno en pull request, 600 s cada semana y de 60 a 3600 s a mano. El corpus se guarda 7 días y las entradas que provocan fallos, 30. |
 | `release.yml` | Al subir una etiqueta `v*` | Compila seis paquetes CLI/GUI para Linux x86_64/ARM64, Windows x86_64/ARM64, macOS Intel y Apple Silicon. Cada paquete incluye una suma SHA-256 y se adjunta a una GitHub Release. |
 
-La siguiente candidata del fork es `1.0.0-rc.2`; la etiqueta correspondiente es `v1.0.0-rc.2`. La `v` forma parte de la etiqueta de Git, no de la versión del workspace Cargo. El workflow comprueba que ambas versiones coincidan y marca como pre-release las etiquetas que contienen un guion. No reutilices la etiqueta `v1.0.0-rc.1`, que ya está publicada.
+La siguiente candidata del fork es `1.0.0-rc.3`; la etiqueta correspondiente es `v1.0.0-rc.3`. La `v` forma parte de la etiqueta de Git, no de la versión del workspace Cargo. El workflow comprueba que ambas versiones coincidan y marca como pre-release las etiquetas que contienen un guion. No reutilices la etiqueta `v1.0.0-rc.1`, que ya está publicada.
 
 Las dos compilaciones de Linux usan Ubuntu 24.04 (glibc 2.39), por lo que podrían no funcionar en distribuciones con una glibc anterior. Los ejecutables de Windows no tienen firma Authenticode; los binarios de macOS no están firmados ni notarizados. Windows puede necesitar el Visual C++ Redistributable; WinFsp solo hace falta para montar. Linux necesita FUSE 3 y macOS necesita componentes macFUSE compatibles para montar. Una compilación correcta no valida el montaje en tiempo de ejecución, las escrituras en discos físicos ni el reconocimiento por la consola. Sigue el [plan de pruebas con discos físicos](../../PHYSICAL_DISK_TEST_PLAN.md).
 
@@ -143,7 +143,7 @@ Las dos compilaciones de Linux usan Ubuntu 24.04 (glibc 2.39), por lo que podrí
 
 | crate | qué es |
 |---|---|
-| `crates/fx-core` | los dispositivos de bloques, el volumen FATX (`fatx/`: lectura, escritura, `check`, `repair`, `undelete`), el formateador, la estructura y el escáner de discos Xbox 360 y de memorias USB (`usb.rs`), las copias de seguridad, la copia y extracción de archivos (`transfer.rs`, `extract.rs`) y los cambios de prueba (`overlay.rs`, `changes.rs`). No sabe en qué sistema operativo está |
+| `crates/fx-core` | los dispositivos de bloques, el volumen FATX (`fatx/`: lectura, escritura, `check`, `repair`, `undelete`), el formateador, la estructura y el escáner de discos Xbox 360 y de memorias USB (`usb.rs`), las copias de seguridad, la copia y extracción de archivos (`transfer.rs`, `extract.rs`), el rescate de discos que fallan (`rescue.rs`) y los cambios de prueba (`overlay.rs`, `changes.rs`). No sabe en qué sistema operativo está |
 | `crates/fx-platform` | encuentra y abre los discos reales (Windows, Linux, macOS), instala el controlador de montaje y ata un disco a un archivo de cambios |
 | `crates/fx-mount` | conecta un volumen con WinFsp, o con FUSE en Linux y macOS |
 | `crates/fx-cli` | el comando `freexplorer-rs` |

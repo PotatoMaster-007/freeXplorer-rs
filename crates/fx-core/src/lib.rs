@@ -10,6 +10,7 @@ pub mod error;
 pub mod extract;
 pub mod fatx;
 pub mod overlay;
+pub mod rescue;
 pub mod size;
 pub mod sparse;
 pub mod transfer;

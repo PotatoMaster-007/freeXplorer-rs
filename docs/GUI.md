@@ -127,7 +127,8 @@ While try-out mode is on, *Try-out changes...* opens what can be done with the f
 unmounted:
 
 - **Review changes** lists the files and folders that were added, changed or removed, compared with the drive.
-  Nothing is changed. It reads every file, so a big drive takes a while, and it can be stopped.
+  Nothing is changed. It only reads the files that could differ and says how many it
+  didn't read (`diff list --full`, on the command line, reads them all). It can be stopped.
 - **Apply to the drive...** makes a backup of the whole drive and checks it, writes the changes to the drive, and checks
   the drive again. A real drive needs its name typed, a backup file a tick. Keep the backup on another physical drive.
   If it is interrupted, apply again with the same file: it goes on from where it stopped. Once writing starts it can't

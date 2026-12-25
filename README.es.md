@@ -6,7 +6,7 @@ Una reescritura de [freeXplorer](https://github.com/AlvaroEPena/freeXplorer) que
 
 Se escribió a partir de la documentación pública del sistema de archivos. No lleva código de ninguna otra herramienta.
 
-**Siguiente candidata a lanzamiento del fork:** `1.0.0-rc.2`. La última etiqueta publicada es `v1.0.0-rc.1`; consérvala sin cambios. Cuando esta revisión esté integrada y pase CI, subir `v1.0.0-rc.2` generará los siguientes seis paquetes por sistema y arquitectura.
+**Siguiente candidata a lanzamiento del fork:** `1.0.0-rc.3`. Conserva sin cambios las etiquetas ya publicadas. Cuando esta revisión esté integrada y pase CI, subir `v1.0.0-rc.3` generará los siguientes seis paquetes por sistema y arquitectura.
 
 ![freeXplorer-rs en modo claro](screenshots/light.png)
 
@@ -21,6 +21,8 @@ Se escribió a partir de la documentación pública del sistema de archivos. No 
 - **Probar los cambios antes.** Cada escritura puede ir a un archivo de cambios aparte en vez de al disco, para revisarlo, aplicarlo detrás de una copia verificada o tirarlo. El archivo sirve para el mismo disco por otro puerto o adaptador, con sectores de 512 o de 4096 bytes.
 - **Comprobar y reparar** un volumen (`fsck`): cadenas que dan vueltas o terminan en clústeres libres, tamaños incorrectos, clústeres compartidos, carpetas que no se pueden leer y clústeres que no son de nadie, que se guardan como archivos en `lost_found` y no se tiran. Cada reparación se pregunta antes.
 - **Buscar archivos borrados** (`recover`), decir lo seguro que está de cada uno, copiar fuera lo que se puede leer o devolverlo a su sitio (`--restore`). Buscar y copiar fuera nunca escriben en el disco.
+- **Rescatar un disco que falla** a una imagen (`rescue`), al estilo `ddrescue`, con un mapa para continuar donde se quedó.
+- **Deshacer unos cambios aplicados** (`diff undo`) copiando de vuelta solo los bloques escritos.
 - **Sacar archivos de un volumen dañado** con `get`, incluso saltando las partes que no se pueden leer.
 
 La ventana tiene las siete primeras, con algunos límites: comprueba los volúmenes pero no los repara, su explorador copia y
@@ -42,7 +44,7 @@ borra pero no crea carpetas, mueve ni renombra, y no crea imágenes vacías. [La
 
 ## GitHub Actions y publicaciones
 
-El fork incluye cuatro workflows: `ci.yml` compila, pasa Clippy y ejecuta las pruebas en Linux x86_64/ARM64, Windows x86_64/ARM64 y macOS Intel/Apple Silicon, con una prueba rápida de la línea de comandos en cada uno (el formato solo se comprueba en Linux x86_64). `coverage.yml` ejecuta las pruebas con `cargo llvm-cov` en Linux x86_64 y sube informes HTML, LCOV, JSON y de texto. `fuzz.yml` ejecuta cuatro objetivos de fuzzing con tiempo limitado: en los pull request que tocan el núcleo o los objetivos, una vez por semana y bajo demanda. `release.yml` vuelve a validar el código y genera seis paquetes descargables de CLI/GUI al subir una etiqueta `v*`: Linux x86_64/ARM64, Windows x86_64/ARM64 y macOS Intel/Apple Silicon. Cada archivo incluye su suma SHA-256. Una etiqueta con guion, como `v1.0.0-rc.2`, se publica como pre-release.
+El fork incluye cuatro workflows: `ci.yml` compila, pasa Clippy y ejecuta las pruebas en Linux x86_64/ARM64, Windows x86_64/ARM64 y macOS Intel/Apple Silicon, con una prueba rápida de la línea de comandos en cada uno (el formato solo se comprueba en Linux x86_64). `coverage.yml` ejecuta las pruebas con `cargo llvm-cov` en Linux x86_64 y sube informes HTML, LCOV, JSON y de texto. `fuzz.yml` ejecuta cuatro objetivos de fuzzing con tiempo limitado: en los pull request que tocan el núcleo o los objetivos, una vez por semana y bajo demanda. `release.yml` vuelve a validar el código y genera seis paquetes descargables de CLI/GUI al subir una etiqueta `v*`: Linux x86_64/ARM64, Windows x86_64/ARM64 y macOS Intel/Apple Silicon. Cada archivo incluye su suma SHA-256. Una etiqueta con guion, como `v1.0.0-rc.3`, se publica como pre-release.
 
 Los dos paquetes de Linux usan Ubuntu 24.04 (glibc 2.39), por lo que podrían no funcionar en distribuciones con una glibc anterior. Las compilaciones de macOS no están firmadas ni notarizadas; los ejecutables de Windows no tienen firma Authenticode. Compilar correctamente no demuestra que el montaje ni las operaciones con discos físicos funcionen en todas las plataformas. Consulta [docs/es/COMPILAR.md](docs/es/COMPILAR.md#github-actions) y [docs/es/GITHUB.md](docs/es/GITHUB.md).
 

@@ -103,6 +103,7 @@ pub fn run(args: &[String], ctx: &mut Context) -> i32 {
         "backup" => commands::backup::backup(rest, ctx),
         "diff" => commands::diff::run(rest, ctx),
         "restore" => commands::backup::restore(rest, ctx),
+        "rescue" => commands::backup::rescue(rest, ctx),
         "mount" => commands::mount::mount(rest, ctx),
         _ => Err(CliError::Usage(format!("unknown command \"{first}\", try: help"))),
     };
@@ -193,8 +194,9 @@ formatting
   new-image <file> --size 8G [--partition]     make an empty drive image to practice on
 
 try-out changes files (what --diff keeps)
-  diff list <target> --diff FILE [partition] [--json]
-                         compare a try-out with the base drive
+  diff list <target> --diff FILE [partition] [--full] [--json]
+                         compare a try-out with the base drive. Only files that could differ are
+                         read; --full reads every file
          Reads every file on both sides, which is the only way to be sure of what differs, so a
          big drive takes a while. It can be stopped, and it writes nothing.
   diff apply <target> <FILE> <backup> [--confirm \"disk 3\"] [--yes]
@@ -202,6 +204,9 @@ try-out changes files (what --diff keeps)
          another physical drive), writes the changes and checks the drive again. If it is
          interrupted, run it again with the same FILE: it checks every block and goes on from
          where it stopped. It can be stopped while the backup is made, not once writing starts.
+  diff undo <target> <FILE> <backup> [--confirm \"disk 3\"] [--yes]
+         takes applied changes off the drive again: copies back, from the backup made before they
+         were applied, only the blocks they wrote. It refuses if the drive was written to since.
   diff discard <FILE> [--yes]                  delete a try-out changes file
 
 --json (list, info, fsck and diff list) prints one JSON document for scripts, with sizes and offsets in
@@ -218,6 +223,11 @@ backups (a backup is an exact copy of the whole drive, every partition included)
          can't be read and writes a .bad-sectors.txt report. It gives up (deleting what it made)
          when --max-unreadable in a row (64M unless given) can't be read, which is nearly always a
          cable that came out. The backup is marked incomplete.
+  rescue <target> <file> [--map FILE] [--retries N] [--reverse]
+         gets what can be got off a failing drive into an image, the way GNU ddrescue does: what reads
+         easily first, then the damaged parts sector by sector. The map (FILE.map) is in ddrescue's
+         format and running the same command again goes on where it stopped. --retries asks for bad
+         sectors N more times, --reverse starts from the end. The drive is only read.
   restore <file> <target> [--keep-header] [--no-verify] [--allow-incomplete] [--confirm \"disk 3\"] [--yes]
          The target has to be at least as big as the drive the backup came from. The backup is
          checked against its .sha256 before anything is written, and the drive is read back

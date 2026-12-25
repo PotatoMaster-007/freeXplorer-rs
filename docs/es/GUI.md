@@ -129,7 +129,8 @@ Mientras el modo de prueba está activado, *Try-out changes...* abre lo que se p
 particiones del disco están desmontadas:
 
 - **Review changes** lista los archivos y carpetas que se añadieron, cambiaron o quitaron, comparados con el disco. No cambia
-  nada. Lee todos los archivos, así que un disco grande tarda, y se puede parar.
+  nada. Solo lee los archivos que pueden diferir y dice cuántos no leyó (`diff list --full`, en la línea de comandos, los
+  lee todos). Se puede parar.
 - **Apply to the drive...** hace una copia de seguridad de todo el disco y la comprueba, escribe los cambios en el disco y
   vuelve a comprobarlo. Un disco real necesita que escribas su nombre; un archivo de copia, una marca. Guarda la copia de
   seguridad en otro disco físico. Si se interrumpe, aplica otra vez con el mismo archivo: sigue desde donde se quedó. Una vez
