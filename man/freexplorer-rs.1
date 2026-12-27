@@ -38,6 +38,8 @@ normally shows, which is usually an adapter's 4K mode.
 .B info \fItarget\fR [--usage]
 Show the partitions on a drive or image, and for a disk how it is addressed. \fB--usage\fR adds how much of each partition is
 used. \fB--find-volumes\fR reads all of the drive and says where every XTAF or FATX volume is, for a drive that isn't recognised.
+When there are any, it also shows the model, firmware, serial and sectors from a hard drive's security sector, and for a USB
+drive who set it up, its device ID and its speeds.
 .TP
 .B recover \fItarget\fR [partition] [--extract \fIfolder\fR] [--path \fItext\fR] [--only-intact] [--all] [--no-leaked-chains] [--restore [--uncertain] [--allow-pc-disk]]
 Looks for files and folders that were deleted. Only \fB--restore\fR writes to the drive. A deleted entry keeps its
@@ -223,6 +225,10 @@ the console sees at the same size as the original.
 .TP
 .B \-\-rw
 Allow writing. Mounts are read-only without it.
+.TP
+.B \-\-deleted
+Also show deleted files and folders that can still be read, where they were, to copy them out, like \fBfusefatx \-r\fR
+(Linux and macOS). The mount is read-only, so it can't be used with \fB\-\-rw\fR.
 .TP
 .BI \-\-folder " PATH"
 Mount on this folder (Linux and macOS). \fB\-\-letter X:\fR is the Windows equivalent.

@@ -38,6 +38,8 @@ que suele ser el modo 4K de un adaptador.
 .B info \fIdestino\fR [--usage] [--find-volumes]
 Muestra las particiones de un disco o imagen y, para un disco, cómo se direcciona. \fB--usage\fR añade cuánto se usa de cada
 partición. \fB--find-volumes\fR lee todo el disco y dice dónde está cada volumen XTAF o FATX, para un disco que no se reconoce.
+Cuando los hay, muestra además el modelo, firmware, serie y sectores del sector de seguridad de un disco duro y, en una memoria
+USB, quién la configuró, su ID de dispositivo y sus velocidades.
 .TP
 .B recover \fIdestino\fR [partición] [--extract \fIcarpeta\fR] [--path \fItexto\fR] [--only-intact] [--all] [--no-leaked-chains] [--restore [--uncertain] [--allow-pc-disk]]
 Busca archivos y carpetas que se borraron. Solo \fB--restore\fR escribe en el disco. Una entrada borrada conserva su nombre, tamaño y fecha pero
@@ -218,6 +220,10 @@ sirve para un disco que la consola ve con el mismo tamaño que el original.
 .TP
 .B \-\-rw
 Permite escribir. Sin ella los montajes son de solo lectura.
+.TP
+.B \-\-deleted
+Muestra también los archivos y carpetas borrados que aún se pueden leer, en su sitio, para copiarlos fuera, como
+\fBfusefatx \-r\fR (Linux y macOS). El montaje es de solo lectura, así que no se puede usar con \fB\-\-rw\fR.
 .TP
 .BI \-\-folder " RUTA"
 Monta en esta carpeta (Linux y macOS). \fB\-\-letter X:\fR es el equivalente de Windows.

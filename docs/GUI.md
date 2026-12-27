@@ -16,8 +16,9 @@ freexplorer-rs-gui [backup-file ...] [--no-elevate]
 ```
 
 Opening a real drive needs administrator rights. On Windows the window asks for them once, when it starts
-(`--no-elevate` skips that, for looking at image files only); on Linux and macOS start it with `sudo`, or on Linux give
-your user access to the drive with a udev rule (see [BUILDING.md](BUILDING.md#running-without-root-linux)). Any file
+(`--no-elevate` skips that, for looking at image files only). On Linux start it as yourself: when you pick a drive you can't
+open, polkit asks for the password and a helper opens it for you (it needs a polkit agent; see
+[BUILDING.md](BUILDING.md#running-without-root-linux), which also explains the udev rule). On macOS start it with `sudo`. Any file
 named on the command line is opened like one loaded with *Load backup...*. Folders (a USB stick) are not: load them
 with *Load USB drive...*.
 
@@ -62,21 +63,34 @@ can't be written to from the window.
 | **Allow writing when mounting** | tick it to write to the mount. Off every time the program starts | `--rw` |
 | **Mount options...** | see below | `--diff`, `--cutname`, `--folder`, `--uid`, `--gid`, `--mask` |
 | **Try-out changes...** | appears while try-out mode is on: review, apply or discard the changes. See below | `diff list`, `diff apply`, `diff discard` |
-| **Check** | looks for damage in the selected partition (read-only). Looks through the changes file too while try-out mode is on | `fsck` (without `--fix`) |
+| **Check** | looks for damage in the selected partition (read-only). Looks through the changes file too while try-out mode is on. When it finds something it offers *Repair...* | `fsck`, `fsck --fix` |
 | **Label...** | shows the volume label and changes it (15 characters at most; empty removes it). Needs the partition unmounted | `label` |
-| **Browse...** | shows the folders of the selected partition and copies files in and out and deletes them, without mounting. See below | `ls`, `get`, `put`, `rm` |
+| **Browse...** | shows the folders of the selected partition, copies files in and out, deletes, renames and moves them, and makes folders, without mounting. See below | `ls`, `get`, `put`, `rm`, `mv`, `mkdir` |
 | **Recover...** | looks for deleted files on the selected partition. See below. Needs the partition unmounted | `recover` |
 | **Format...** | erases partitions. See below | `format` |
 
-Repairing a damaged volume (`fsck --fix`), making folders, moving, renaming, and copying off a drive with unreadable
-sectors (`get --tolerate-read-errors`) are command line only for now.
+## Repair
+
+*Repair...*, in the window with what *Check* found, does what `fsck --fix` does: it asks before each fix, saying where the problem
+is and whether saying yes can lose data.
+
+- **Yes** / **No**: make that fix or not. After a no it may offer another way out of the same problem.
+- **All the safe ones**: from there on, yes to everything that loses nothing and no to the rest, without asking.
+- **Stop**: make no more changes. What was already accepted stays.
+
+The partition must not be mounted. Fixes change the volume: back it up first, or rehearse in try-out mode (they go to the changes
+file). When it is done the volume is checked again and a summary is shown.
 
 ## Browse
 
 *Browse...* puts an explorer where the list of partitions was. The partition must not be mounted. Click a folder to open
 it, *Up* to go back and *Close* to return to the partitions.
 
-- **Copy to computer...** copies what is ticked to a folder you choose. The drive is only read.
+- **Copy to computer...** copies what is ticked to a folder you choose. The drive is only read. With *Skip unreadable parts*,
+  what can't be read comes out as zeros and is listed in an `unreadable.bad-sectors.txt` in that folder, instead of stopping
+  the copy (64 MB unreadable in a row does stop it).
+- **New folder...**, **Rename...** (with one thing ticked) and **Move...**. To move, tick, press *Move...*, open the destination
+  folder and press *Move here*. Renaming never replaces anything; moving replaces only with *Replace existing*.
 - **Add files...** and **Add folder...** copy into the folder shown. A file that is there already is left and listed,
   unless *Replace existing* is ticked. With *Verify*, on by default, each file is read back and compared by SHA-256 and the
   volume is checked afterwards.
@@ -116,6 +130,9 @@ same names).
   button while it's on. Pick where to keep the changes (`.fxdiff`); a file that exists is used again, with its changes in
   it, and it only fits the drive it was made for (the same drive through another port or adapter, with 512- or
   4096-byte sectors, still fits).
+- **Show deleted files (read-only)** (Linux and macOS): the mount also shows what was deleted and can still be read, where it
+  was, like `fusefatx -r` (see [`mount --deleted`](CLI.md#mounting)). Leave *Allow writing* unticked. It isn't remembered from
+  one run to the next.
 - **Shorten names longer than 42 characters**, so the file manager can store them: they become the start of the name,
   a `~` and a short code.
 - **Who the files belong to** (Linux and macOS): owner and group as numbers, and a permission mask. When started with

@@ -398,6 +398,8 @@ mod memory_units_and_devkit_drives {
         assert_eq!((data.offset(), data.length()), (DATA, MEMORY_UNIT - DATA));
         assert_eq!(system.spec.end(), data.offset());
         assert!(scan.partitions.iter().all(|p| p.flavor == Some(Flavor::Xbox360)));
+        // both were formatted, so both are FATX
+        assert!(scan.partitions.iter().all(|p| p.spec.is_fatx()));
     }
 
     #[test]
@@ -432,6 +434,8 @@ mod memory_units_and_devkit_drives {
         assert_eq!(ids(&scan), ["syscache", "content"]);
         assert_eq!(mountable(&scan), ["content"]);
         assert!(!scan.partitions[0].has_signature);
+        // a console cache, not an empty FATX partition waiting to be formatted
+        assert!(!scan.partitions[0].spec.is_fatx());
     }
 
     #[test]

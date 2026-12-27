@@ -61,6 +61,7 @@ pub struct Mounted {
     read_only: bool,
     /// a folder this program made for the mount, taken away again when it's unmounted
     made: bool,
+    deleted: Option<(usize, Vec<String>)>,
 }
 
 impl Mounted {
@@ -70,6 +71,10 @@ impl Mounted {
 
     pub fn read_only(&self) -> bool {
         self.read_only
+    }
+
+    pub fn deleted(&self) -> Option<(usize, &[String])> {
+        self.deleted.as_ref().map(|(count, notes)| (*count, notes.as_slice()))
     }
 
     /// True once the kernel has let go of the mount, which happens when someone unmounts it
@@ -210,7 +215,7 @@ pub(crate) fn parse_fuse_options(texts: &[String]) -> Result<(Vec<MountOption>, 
 }
 
 pub fn mount_with(
-    volume: FatxVolume,
+    mut volume: FatxVolume,
     label: &str,
     point: Option<&str>,
     extra: &MountOptions,
@@ -221,6 +226,17 @@ pub fn mount_with(
         )));
     }
     let read_only = volume.is_read_only();
+    if extra.show_deleted && !read_only {
+        return Err(MountError(
+            "Deleted files can only be shown on a read-only mount: writing could land on what is being offered.".into(),
+        ));
+    }
+    let view = extra
+        .show_deleted
+        .then(|| crate::fuse::deleted_view(&mut volume))
+        .transpose()
+        .map_err(|e| MountError(format!("couldn't look for deleted files: {e}")))?;
+    let deleted = view.as_ref().map(|v| (v.len(), v.notes.clone()));
     let folder = match point.map(str::trim).filter(|p| !p.is_empty() && *p != "*") {
         Some(p) => PathBuf::from(p),
         None => default_folder(label)?,
@@ -247,12 +263,15 @@ pub fn mount_with(
     let (running_uid, running_gid) = (rustix::process::geteuid().as_raw(), rustix::process::getegid().as_raw());
     let (fuse_options, acl) = parse_fuse_options(&extra.fuse_options)?;
     let volume = Arc::new(Mutex::new(volume));
-    let filesystem = FatxFuse::new(
+    let mut filesystem = FatxFuse::new(
         Arc::clone(&volume),
         extra.uid.unwrap_or(running_uid),
         extra.gid.unwrap_or(running_gid),
         extra.mask.unwrap_or(DEFAULT_MASK),
     );
+    if let Some(view) = view {
+        filesystem.show_deleted(view);
+    }
 
     let mut options = vec![
         MountOption::FSName("freeXplorer-rs".into()),
@@ -286,6 +305,7 @@ pub fn mount_with(
         point: folder,
         read_only,
         made: !existed,
+        deleted,
     })
 }
 

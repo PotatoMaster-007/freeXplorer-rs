@@ -4,6 +4,20 @@
 
 This fork's next release candidate is **1.0.0-rc.3**. Tags already published must remain unchanged; this revision therefore uses a new candidate number. This copy includes source-code fixes and improvements. It does not certify the program for every physical drive: no Xbox 360 disk was tested as part of this review. The project reports that, on Linux with Rust 1.100, `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --workspace` all passed. Rust 1.95 is the declared minimum because egui 0.37 requires it.
 
+## Changes of December 26, 2026
+
+- **Arch package** (`packaging/arch/PKGBUILD`, `freexplorer-rs-git`) and **AppImage** (`packaging/appimage/`, and a new job in
+  `release.yml`).
+- **`info`:** model and firmware from the security sector and, for a USB drive, who set it up, device ID and speeds.
+- **Memory units:** the *System Cache* is now a console cache (SFCX) unless it has the `XTAF` signature.
+- **polkit helper** (`freexplorer-rs-helper`): root only opens the disk and hands the descriptor to the window.
+- **Window:** *Repair...* (`fsck --fix`), new folder, rename, move and *Skip unreadable parts*.
+- **Deleted files in the mount:** `mount --deleted` and *Show deleted files*, read-only.
+
+Tested with images, with real FUSE mounts, with a loop device for the helper, building the package with `makepkg` on Ubuntu and
+running the AppImage. **Not tested:** a real Xbox 360 disk or USB drive, a real memory unit, a real polkit agent, the package
+installed on Arch and the new GitHub Actions jobs.
+
 ## Changes in 1.0.0-rc.3
 
 - **`diff undo`** (`changes.rs`, `overlay.rs`): copies back only the blocks `diff apply` wrote. Each is checked against the original SHA-256 kept in the changes file, the drive must not have changed, and the result is simulated and run through `fsck` before writing. It can be gone on with if interrupted.
@@ -26,6 +40,25 @@ Only Markdown files changed; the code was neither touched nor built. The documen
 - Merged with 1.0.0-rc.3: the physical-drive test plan now covers `rescue` and `diff undo`, and the window guide the
   fast comparison.
 
+## Documentation update (December 26, 2026)
+
+Only Markdown files changed; the code was neither touched nor built.
+
+- [Velocity-Next](https://github.com/Mordaur/Velocity-Next) is now the main reference, ahead of free60, FATXplorer, FATX and the original.
+- The comparison now opens with whether this version meets those standards, and lists what could be taken from Velocity-Next.
+- Found while comparing: on a USB data partition the console would use 4-byte entries and the program picks them by size. It
+  also accepts chain endings the console would see as damaged.
+- The Velocity-Next wiki was read through search-engine excerpts, so some details may not have been seen.
+
+## Documentation update (December 27, 2026)
+
+Only Markdown files changed; the code was neither touched nor built.
+
+- The comparison now reflects the December 26 changes: security sector, memory units, polkit helper, window,
+  `mount --deleted`, Arch package and AppImage.
+- The FAT width on a USB data partition is unchanged (item 17).
+- The physical-drive test plan covers the new features.
+
 ## Work-list status
 
 | item | status |
@@ -42,14 +75,16 @@ Only Markdown files changed; the code was neither touched nor built. The documen
 | 7. `cargo-fuzz` fuzzing | done (four targets); one real bug was found and fixed |
 | Reduce Windows `unsafe` surface | done: high-level Win32, Registry, DLL-loading and UAC operations use safe wrappers; 10 explicit FFI `unsafe` expressions remain in three Windows-specific areas |
 | 8. Typed `fx-core` API for review, apply and discard | done: `fx-core/src/changes.rs` and `transfer.rs`; the GUI no longer reads command-line text |
-| 9. Privilege helper (`polkit`/`pkexec`) for the GUI | pending (group access and the udev rule cover the underlying need) |
+| 9. Privilege helper (`polkit`/`pkexec`) for the GUI | done: `freexplorer-rs-helper`; tested with a stand-in `pkexec`, not with a real polkit agent |
 | 10. Functional `fsck --fix` | done: chains, sizes, shared clusters, orphans moved to `lost_found`, and unreadable folders (mark entries, truncate at 4096, or remove the folder with a note); random-damage tests included |
 | 11. Fast `diff list` | done: only reads what could differ; `--full` reads everything |
 | 12. `ddrescue`-style recovery | done as `rescue`; tested with a simulated drive and map compatibility with GNU ddrescue 1.27, not with a really failing drive |
 | 13. Volume write ordering with barriers and 4096-byte blocks | pending |
-| 14. Integrated file browser | browser done (*Browse...*); `fsck --fix`, tolerant `get`, new folder and move remain command-line only |
+| 14. Integrated file browser | done: *Browse...*, with new folder, rename, move and tolerant copy; `fsck --fix` from *Check* |
 | 15. Possible [xdvdfs](https://github.com/antangelo/xdvdfs) integration for original Xbox and Xbox 360 game discs | to be studied; scope and ideas in the [comparison](docs/COMPARISON.md#possible-xdvdfs-integration) |
 | 16. Open the caches (`syscache`, `gamecache`) of a 360 hard drive read-only when they hold FATX | pending; details in the [comparison](docs/COMPARISON.md#cache-partitions-of-a-360-hard-drive) |
+| 17. 4-byte entries on a USB data partition | to be confirmed with a real stick and fixed; [comparison](docs/COMPARISON.md#1-does-this-version-meet-the-standards) |
+| 18. Ideas taken from Velocity-Next (chain endings, security sector, readable names, STFS and SVOD packages) | to be studied; [comparison](docs/COMPARISON.md#2-things-from-velocity-next-that-could-be-added) |
 
 ## Fixes
 
@@ -124,7 +159,7 @@ The documentation was rewritten to reflect the current state. `README.md` is now
 - `.fxdiff` still requires the exact same disk size: an adapter that truncates the final incomplete sector reports a different size and is rejected. A `.fxdiff` created by this version is not opened by the previous version (identity changed), although this version opens files from the previous one.
 - `fsck --fix` and `recover` were tested only with images, simulated damage and fuzzing. Removing a folder from the tree loses its original names; this is intended for images or copies, not the only copy of the data.
 - Fuzzing of the `.fxdiff` reader gets only slightly beyond the header because every record contains a SHA-256 that a fuzzer cannot guess. Normal tests cover the rest.
-- The GUI does not repair (`fsck --fix`), and its explorer does not make folders, move or rename; those remain CLI-only.
+- Since December 26 the window repairs and its explorer makes folders, moves and renames. `new-image`, `rescue` and `diff undo` are still not in it.
 - **Fixed:** if a folder had entries left after its end marker, `put`, `mkdir` and `mv` could write over that marker and make an old entry with free clusters show up again. Those entries are now marked deleted when something is written where the end was.
 - **Behaviour change:** the first Ctrl+C during `get` or `put` now stops the copy and removes the file that was half way (before, they didn't notice it and a second Ctrl+C was needed, which killed the program).
 - The physical-drive validation sequence is in [PHYSICAL_DISK_TEST_PLAN.md](PHYSICAL_DISK_TEST_PLAN.md).

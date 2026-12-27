@@ -1,6 +1,8 @@
 use fx_core::fatx::{Flavor, FsckReport, Proposal, ProposalKind, Repairs, Severity};
 use fx_core::size;
+use fx_core::usb::{ConfiguredBy, UsbHeader};
 use fx_core::xbox360::scanner::{self, DetectedPartition, DriveKind, DriveScan};
+use fx_core::xbox360::security::{self, SecuritySector};
 
 use super::read_line;
 use crate::args::Args;
@@ -150,6 +152,12 @@ pub fn info(args: &[String], ctx: &mut Context) -> Outcome {
             ""
         }
     );
+    if let Some(sector) = security::read(target.device.as_ref())? {
+        say_security(ctx, &sector);
+    }
+    if let Some(header) = &target.usb_header {
+        say_usb(ctx, header);
+    }
     say!(ctx);
 
     if a.has("find-volumes") {
@@ -192,6 +200,48 @@ pub fn info(args: &[String], ctx: &mut Context) -> Outcome {
         );
     }
     Ok(0)
+}
+
+/// What the security sector says the drive is.
+fn say_security(ctx: &mut Context, sector: &SecuritySector) {
+    let shown = |text: &str| {
+        if text.is_empty() {
+            "(blank)".to_string()
+        } else {
+            text.to_string()
+        }
+    };
+    say!(ctx, "  security sector:");
+    say!(ctx, "    model     {}", shown(&sector.model));
+    say!(ctx, "    firmware  {}", shown(&sector.firmware));
+    say!(ctx, "    serial    {}", shown(&sector.serial));
+    say!(
+        ctx,
+        "    sectors   {} ({})",
+        sector.claimed_length / 512,
+        size::format(sector.claimed_length)
+    );
+}
+
+/// What a USB drive's `Data0000` says. The signature over it isn't checked.
+fn say_usb(ctx: &mut Context, header: &UsbHeader) {
+    let by = match header.configured_by() {
+        ConfiguredBy::Console => "an Xbox 360 console",
+        ConfiguredBy::Microsoft => "Microsoft, before it was sold",
+        ConfiguredBy::Unknown => "unknown",
+    };
+    say!(
+        ctx,
+        "  set up by {by} (certificate size 0x{:X})",
+        header.certificate_size
+    );
+    say!(ctx, "    device ID  {}", header.device_id_hex());
+    say!(
+        ctx,
+        "    speeds     read {} KB/s, write {} KB/s, as written when it was set up",
+        header.read_speed,
+        header.write_speed
+    );
 }
 
 /// Says where every volume signature on the drive is. It reads all of the drive.
@@ -258,9 +308,39 @@ fn info_json(target: &Target, scan: &DriveScan, usage: bool, find: bool) -> Resu
         ("kind", kind_code(scan.kind).into()),
         ("visible_bytes", scan.visible_length.into()),
         ("security_sector", scan.has_security_sector.into()),
+        ("security", security_json(security::read(target.device.as_ref())?)),
+        ("usb", usb_json(target.usb_header.as_ref())),
         ("volumes_found", volumes),
         ("partitions", Json::Array(partitions.collect())),
     ]))
+}
+
+fn security_json(sector: Option<SecuritySector>) -> Json {
+    let Some(sector) = sector else { return Json::Null };
+    Json::Object(vec![
+        ("model", sector.model.into()),
+        ("firmware", sector.firmware.into()),
+        ("serial", sector.serial.into()),
+        ("sectors", (sector.claimed_length / 512).into()),
+        ("claimed_bytes", sector.claimed_length.into()),
+    ])
+}
+
+fn usb_json(header: Option<&UsbHeader>) -> Json {
+    let Some(header) = header else { return Json::Null };
+    let by = match header.configured_by() {
+        ConfiguredBy::Console => "console",
+        ConfiguredBy::Microsoft => "microsoft",
+        ConfiguredBy::Unknown => "unknown",
+    };
+    Json::Object(vec![
+        ("configured_by", by.into()),
+        ("certificate_size", header.certificate_size.into()),
+        ("device_id", header.device_id_hex().into()),
+        ("data_bytes", header.data_length.into()),
+        ("read_speed_kb_s", u32::from(header.read_speed).into()),
+        ("write_speed_kb_s", u32::from(header.write_speed).into()),
+    ])
 }
 
 fn format_of(flavor: Flavor) -> &'static str {

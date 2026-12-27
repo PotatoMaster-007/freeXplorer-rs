@@ -2,8 +2,9 @@
 
 [English](../CLI.md) · **Español**
 
-`freexplorer-rs` es el programa de línea de comandos. Todo lo que hace también está en [la ventana](GUI.md), salvo lo que
-se marca más abajo como *solo línea de comandos*. `freexplorer-rs help` muestra una versión corta de esta página, y
+`freexplorer-rs` es el programa de línea de comandos. Casi todo lo que hace está también en [la ventana](GUI.md); solo aquí
+están, entre otras cosas, `new-image`, `rescue`, `diff undo`, `diff list --full`, `info --find-volumes` y `--json`.
+`freexplorer-rs help` muestra una versión corta de esta página, y
 `man freexplorer-rs` tiene lo mismo en forma de manual.
 
 - [Lo básico](#lo-básico): destinos, particiones, rutas, seguridad, código de salida
@@ -67,6 +68,8 @@ reciben justo después del destino. Se puede omitir cuando el disco solo tiene u
 lista las que se pueden elegir.
 
 Una memoria USB preparada por una consola muestra `syscache`, `sysext`, `sysext2` y `content`, y ahí las cuatro son FATX.
+**No escribas en una memoria cuya `content` mida menos de 1 GiB** hasta que se confirme cómo es su FAT (mira la
+[comparativa](COMPARATIVA.md#1-cumple-esta-versión-los-estándares)).
 
 ### Rutas
 
@@ -110,6 +113,15 @@ administrador, y un disco con sistemas de archivos montados aparece como `[has f
 Muestra las particiones de un disco o imagen: nombre, tamaño, desplazamiento, formato y, para un disco, cómo se direcciona.
 `--usage` añade cuánto se usa de cada partición. `--find-volumes` lee todo el disco y dice dónde está cada volumen XTAF o FATX,
 para un disco que no se reconoce (y es la forma de mirar una memoria USB que no muestra nada).
+
+Además muestra, cuando el disco los tiene:
+
+- **Sector de seguridad** (disco duro de 360): modelo, firmware, número de serie y sectores que la consola puede usar.
+- **Memoria USB:** quién la configuró (una consola Xbox 360 o Microsoft, según el tamaño del certificado), el ID del dispositivo y
+  las velocidades de lectura y escritura en KB/s que se anotaron al configurarla. La firma no se verifica.
+
+En una unidad de memoria, la *System Cache* es una caché de consola (SFCX según free60), no una partición FATX: solo se trata como
+FATX, y se puede abrir, si de verdad lleva la firma `XTAF`.
 
 ### `ls <destino> [partición] [ruta] [-l]` (alias `dir`)
 
@@ -368,7 +380,7 @@ Borra un archivo de cambios, después de preguntar. Solo borra archivos que sean
 
 ## Montar
 
-### `mount <destino> [partición|all] [--rw] [--letter X: | --folder RUTA] [--hold SEGUNDOS] [--uid N] [--gid N] [--mask 022] [-o OPCIONES] [--background [--log ARCHIVO]]`
+### `mount <destino> [partición|all] [--rw] [--letter X: | --folder RUTA] [--hold SEGUNDOS] [--uid N] [--gid N] [--mask 022] [-o OPCIONES] [--deleted] [--background [--log ARCHIVO]]`
 
 Muestra una partición como una unidad (Windows) o una carpeta (Linux, macOS) en tu explorador de archivos. Necesita WinFsp en
 Windows, FUSE 3 en Linux y macFUSE en macOS. De solo lectura salvo con `--rw`.
@@ -376,6 +388,7 @@ Windows, FUSE 3 en Linux y macFUSE en macOS. De solo lectura salvo con `--rw`.
 | opción | significado |
 |---|---|
 | `--rw` | permitir escribir |
+| `--deleted` | Linux y macOS: muestra también los archivos y carpetas borrados, en su sitio, para copiarlos fuera (como `fusefatx -r`). Solo en lectura: no se puede usar con `--rw` |
 | `--letter X:` | Windows: la letra de unidad. Sin ella se toma una libre, contando hacia atrás desde la Z |
 | `--folder RUTA` | Linux y macOS: dónde montar. Sin ella, una carpeta con el nombre de la partición dentro de `freeXplorer-rs` en tu carpeta personal |
 | `--hold SEGUNDOS` | se desmonta sola pasado este tiempo. No se puede usar con `--background` |
@@ -386,6 +399,10 @@ Windows, FUSE 3 en Linux y macFUSE en macOS. De solo lectura salvo con `--rw`.
 | `--log ARCHIVO` | con `--background`, guarda en `ARCHIVO` lo que imprime la copia en segundo plano |
 
 `--daemon` es un alias de `--background`.
+
+Con `--deleted` los borrados se buscan una vez, al montar. Aparecen los que todavía se pueden leer; si su nombre lo usa otro
+archivo de la carpeta, llevan ` (deleted)` antes de la extensión. Que aparezca no garantiza que el contenido esté entero:
+`recover` dice lo seguro que está de cada uno (**intact**, **scattered**, **contested**) y busca además entre clústeres sueltos.
 
 Sin `--background` el comando se queda en primer plano hasta que pulses Enter o Ctrl+C, y también termina cuando el disco se
 desmonta desde fuera. Desmonta antes de desconectar el disco.
@@ -418,7 +435,7 @@ desplazamientos en bytes. Los errores del programa siguen yendo a la salida de e
 | comando | campos |
 |---|---|
 | `list --json` | `elevated`, `scanned`, `disks[]`: `target`, `path`, `model`, `bus`, `removable`, `size_bytes`, `sector_size`, `physical_sector_size`, `system_disk`, `mounted_file_systems`, `kind`, `error` |
-| `info <destino> --json` | `target`, `sector_size`, `physical_sector_size`, `kind`, `visible_bytes`, `security_sector`, `volumes_found` (con `--find-volumes`), `partitions[]`: `id`, `name`, `offset`, `size_bytes`, `state`, `format`, `cluster_bytes`, `fat_bits`, `label`, `used_bytes` y `total_bytes` (con `--usage`), `error` |
+| `info <destino> --json` | `target`, `sector_size`, `physical_sector_size`, `kind`, `visible_bytes`, `security_sector`, `security` (`model`, `firmware`, `serial`, `sectors`, `claimed_bytes`), `usb` (`configured_by`, `certificate_size`, `device_id`, `data_bytes`, `read_speed_kb_s`, `write_speed_kb_s`), `volumes_found` (con `--find-volumes`), `partitions[]`: `id`, `name`, `offset`, `size_bytes`, `state`, `format`, `cluster_bytes`, `fat_bits`, `label`, `used_bytes` y `total_bytes` (con `--usage`), `error` |
 | `fsck <destino> --json` | `partition`, `result`, `errors`, `warnings`, `directories`, `files`, `file_bytes`, `used_clusters`, `issues[]`: `severity`, `message`; y `repair` |
 | `diff list <destino> --diff ARCHIVO --json` | `changes_file`, `partition`, `made_for`, `connected_differently`, `applied_blocks`, `total_blocks`, `changes[]`: `change`, `path`, `folder`, `size_bytes`; `changed_blocks`, `changed_bytes` |
 

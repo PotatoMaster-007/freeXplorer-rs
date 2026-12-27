@@ -295,6 +295,8 @@ jobs:
             printf 'APPL????' > "${app}/Contents/PkgInfo"
           else
             install -m 755 "target/${TARGET}/release/freexplorer-rs-gui" "${package_root}/bin/"
+            # next to the window, which is where it looks for it
+            install -m 755 "target/${TARGET}/release/freexplorer-rs-helper" "${package_root}/bin/"
             mkdir -p "${package_root}/share/icons/hicolor/256x256/apps"
             install -m 644 crates/fx-gui/assets/icon.png "${package_root}/share/icons/hicolor/256x256/apps/freexplorer-rs.png"
           fi
@@ -338,9 +340,70 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  appimage:
+    name: AppImage · ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    # built on an old distribution, so that it runs on that one and on everything newer
+    container: ubuntu:22.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      RELEASE_VERSION: ${{ github.ref_name }}
+
+    steps:
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          apt-get install --yes --no-install-recommends \
+            build-essential ca-certificates curl file git pkg-config
+
+      - name: Check out source
+        uses: actions/checkout@v7.0.1
+
+      - name: Verify tag matches Cargo workspace version
+        shell: bash
+        run: |
+          grep -qx "version = \"${RELEASE_VERSION#v}\"" Cargo.toml || {
+            echo "Git tag ${RELEASE_VERSION} doesn't match the version in Cargo.toml" >&2
+            exit 1
+          }
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo build artifacts
+        uses: Swatinem/rust-cache@v2.9.3
+        with:
+          key: appimage-${{ matrix.arch }}
+
+      - name: Build the AppImage
+        shell: bash
+        run: VERSION="${RELEASE_VERSION#v}" packaging/appimage/build-appimage.sh
+
+      - name: Smoke-test the AppImage
+        shell: bash
+        run: APPIMAGE_EXTRACT_AND_RUN=1 dist/freeXplorer-rs-*-${{ matrix.arch }}.AppImage cli version
+
+      - name: Upload AppImage
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: release-package-appimage-${{ matrix.arch }}
+          path: dist/*.AppImage*
+          if-no-files-found: error
+          retention-days: 7
+
   publish:
     name: Publish GitHub Release
-    needs: build
+    needs: [build, appimage]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -369,3 +432,5 @@ jobs:
             dist/*.tar.gz.sha256
             dist/*.zip
             dist/*.zip.sha256
+            dist/*.AppImage
+            dist/*.AppImage.sha256

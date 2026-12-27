@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 use fx_core::copy::Cancel;
+use fx_core::fatx::Proposal;
 use fx_core::xbox360::layout;
 use fx_core::xbox360::scanner::DetectedPartition;
 use fx_platform::{DiskInfo, safety};
@@ -40,19 +41,56 @@ pub enum Then {
     Quit,
     StopJob,
     ExplorerDelete,
+    Repair { key: String, part_id: String },
+}
+
+/// What the window that asks for a name is for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NameFor {
+    NewFolder,
+    Rename(String),
 }
 
 pub enum Modal {
-    Confirm { title: String, message: String, then: Then },
+    Confirm {
+        title: String,
+        message: String,
+        then: Then,
+    },
     Error(String),
-    Text { title: String, text: String },
-    Format { form: Box<FormatForm>, key: String },
-    Backup { form: Box<BackupForm>, key: String },
+    Text {
+        title: String,
+        text: String,
+    },
+    Format {
+        form: Box<FormatForm>,
+        key: String,
+    },
+    Backup {
+        form: Box<BackupForm>,
+        key: String,
+    },
     Restore(Box<RestoreForm>),
     MountOptions(Box<MountChoices>),
     Label(Box<LabelForm>),
     Changes(Box<ChangesForm>),
     Recover(Box<RecoverForm>),
+    Name {
+        what: NameFor,
+        text: String,
+    },
+    Checked {
+        key: String,
+        part_id: String,
+        title: String,
+        text: String,
+        repairable: bool,
+    },
+    /// A repair is waiting for this. Dropping `reply` without answering stops it.
+    Repair {
+        proposal: Box<Proposal>,
+        reply: Sender<jobs::Answer>,
+    },
 }
 
 struct Running {
@@ -321,6 +359,22 @@ impl App {
                 }
             }
             Msg::Text { title, text } => self.modal = Some(Modal::Text { title, text }),
+            Msg::Checked {
+                key,
+                part_id,
+                title,
+                text,
+                repairable,
+            } => {
+                self.modal = Some(Modal::Checked {
+                    key,
+                    part_id,
+                    title,
+                    text,
+                    repairable,
+                });
+            }
+            Msg::Ask { proposal, reply } => self.modal = Some(Modal::Repair { proposal, reply }),
             Msg::Error(text) => {
                 self.status = "That didn't work.".into();
                 self.add_log(format!("Error: {text}"));
@@ -962,10 +1016,109 @@ impl App {
         let Some(explorer) = &self.explorer else {
             return;
         };
-        let (paths, replace) = (explorer.chosen_paths(), explorer.replace);
+        let (paths, replace, tolerate) = (explorer.chosen_paths(), explorer.replace, explorer.tolerate);
         self.run(true, None, move |r| {
-            jobs::explorer_copy_out(r, at, paths, folder, replace)
+            jobs::explorer_copy_out(r, at, paths, folder, replace, tolerate)
         });
+    }
+
+    pub fn explorer_ask_new_folder(&mut self) {
+        if self.explorer.is_some() {
+            self.modal = Some(Modal::Name {
+                what: NameFor::NewFolder,
+                text: String::new(),
+            });
+        }
+    }
+
+    pub fn explorer_ask_rename(&mut self) {
+        let Some(name) = self.explorer.as_ref().and_then(|e| e.chosen.first().cloned()) else {
+            return;
+        };
+        self.modal = Some(Modal::Name {
+            what: NameFor::Rename(name.clone()),
+            text: name,
+        });
+    }
+
+    pub fn explorer_name_accepted(&mut self, what: NameFor, name: String) {
+        let Some(at) = self.explored(None) else {
+            return;
+        };
+        if !self.explorer_may_write(&at) {
+            return;
+        }
+        match what {
+            NameFor::NewFolder => self.run(false, None, move |r| jobs::explorer_new_folder(r, at, name)),
+            NameFor::Rename(old) => {
+                if old != name {
+                    self.run(false, None, move |r| jobs::explorer_rename(r, at, old, name));
+                }
+            }
+        }
+    }
+
+    pub fn explorer_move_here(&mut self) {
+        let Some(at) = self.explored(None) else {
+            return;
+        };
+        let Some(explorer) = self.explorer.as_ref().filter(|e| e.can_move_here()) else {
+            return;
+        };
+        let (Some(moving), replace) = (explorer.moving.clone(), explorer.replace) else {
+            return;
+        };
+        if !self.explorer_may_write(&at) {
+            return;
+        }
+        if let Some(explorer) = self.explorer.as_mut() {
+            explorer.moving = None;
+        }
+        self.run(false, None, move |r| jobs::explorer_move(r, at, moving.paths, replace));
+    }
+
+    /// Asked from the window with what a check found.
+    pub fn ask_repair(&mut self, key: String, part_id: String) {
+        let target = match self.mount_choices.changes_path() {
+            Some(file) => format!(
+                "Try-out mode: the repairs go to {} and the drive isn't touched.",
+                file.display()
+            ),
+            None => "Repairs change the volume. If it matters, back it up first, or switch on try-out mode in Mount options to see what they would do.".to_string(),
+        };
+        self.confirm(
+            "Repair?",
+            &format!("{target}\n\nEach fix is asked about before it is made. Start?"),
+            Then::Repair { key, part_id },
+        );
+    }
+
+    fn start_repair(&mut self, key: String, part_id: String) {
+        let Some(source) = self.sources.iter().find(|s| s.key == key).cloned() else {
+            return;
+        };
+        let part = source
+            .loaded
+            .as_ref()
+            .and_then(|l| l.partitions.iter().find(|p| p.id() == part_id))
+            .map(|p| p.detected.clone());
+        let Some(part) = part else {
+            return;
+        };
+        let at = jobs::Where {
+            source: source.clone(),
+            part: part.clone(),
+            changes: self.mount_choices.changes_path(),
+            path: "\\".into(),
+        };
+        // the same conditions as anything else that writes to the volume
+        if !self.explorer_may_write(&at) {
+            return;
+        }
+        // what was listed could change under the explorer's feet
+        self.explorer = None;
+        let changes = at.changes;
+        self.run(false, None, move |r| jobs::repair(r, source, part, changes));
     }
 
     /// Whether the explorer may write now, saying why if it may not.
@@ -1183,6 +1336,7 @@ impl App {
             Then::Quit => self.unmount_all(true),
             Then::StopJob => self.stop_job(),
             Then::ExplorerDelete => self.explorer_delete_confirmed(),
+            Then::Repair { key, part_id } => self.start_repair(key, part_id),
         }
     }
 

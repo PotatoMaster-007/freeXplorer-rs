@@ -169,6 +169,9 @@ pub fn partitions(visible_length: u64) -> Vec<PartitionSpec> {
 
 /// The two partitions of a memory unit: the system one first, then the data one, which runs to
 /// the end of the unit. The data one is the same `content` a hard drive has, at another place.
+///
+/// The system one is a console cache (SFCX in the free60 wiki), not FATX. The scanner only
+/// treats it as FATX when it finds the signature there.
 pub fn memory_unit_partitions(length: u64) -> Vec<PartitionSpec> {
     let length = length / 512 * 512;
     vec![
@@ -177,8 +180,8 @@ pub fn memory_unit_partitions(length: u64) -> Vec<PartitionSpec> {
             name: "System Cache",
             offset: 0,
             length: MEMORY_UNIT_DATA_OFFSET,
-            file_system: PartitionFileSystem::Fatx,
-            description: "System cache of a memory unit.",
+            file_system: PartitionFileSystem::Sfcx,
+            description: "System cache of a memory unit. Not FATX unless something formatted it.",
         },
         PartitionSpec {
             id: CONTENT_ID,

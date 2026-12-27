@@ -98,6 +98,18 @@ impl SectorIo for RawDisk {
     }
 }
 
+/// A raw disk that somebody else opened and handed over.
+#[cfg(target_os = "linux")]
+pub(crate) fn from_file(file: File, path: String, length: u64, sector_size: u32, writable: bool) -> Device {
+    Arc::new(SectorAligned::new(RawDisk {
+        file,
+        name: path,
+        length,
+        sector_size,
+        writable,
+    }))
+}
+
 pub(crate) fn open_raw(
     path: &str,
     name: &str,

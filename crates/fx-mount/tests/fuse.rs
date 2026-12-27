@@ -169,6 +169,7 @@ fn owner_and_mask_show_up_on_everything() {
         gid: Some(2424),
         mask: Some(0o077),
         fuse_options: vec!["noexec".into()],
+        ..MountOptions::default()
     };
     let Some((dir, mounted)) = try_mount(&device, &options, false) else {
         return;
@@ -514,4 +515,67 @@ fn copies_made_inside_the_mount_all_at_once() {
     let report = volume.check(false, |_| {}).unwrap();
     assert!(report.is_clean());
     assert_eq!(report.files, 20);
+}
+
+#[test]
+fn a_read_only_mount_can_show_what_was_deleted() {
+    let device = new_device();
+    let big: Vec<u8> = (0..300_000).map(|i| (i % 249) as u8).collect();
+    {
+        let mut volume = volume_of(&device);
+        let root = volume.root();
+        let folder = volume.create_directory(root, "Saves").unwrap();
+        let file = volume.create_file(folder, "slot1.bin").unwrap();
+        volume.write(file, 0, &big).unwrap();
+        volume.create_file(root, "kept.txt").unwrap();
+        volume.delete(file).unwrap();
+        volume.delete(folder).unwrap();
+        volume.flush().unwrap();
+    }
+    if !fuse_available() {
+        eprintln!("skipped: FUSE isn't usable here");
+        return;
+    }
+    let options = MountOptions {
+        show_deleted: true,
+        ..MountOptions::default()
+    };
+    let dir = TempDir::new().unwrap();
+    let point = dir.path().to_str().unwrap();
+
+    // a volume opened for writing is refused
+    let err = fx_mount::mount_with(volume_of(&device), "Test", Some(point), &options)
+        .err()
+        .expect("a writable mount that shows deleted files");
+    assert!(err.to_string().contains("read-only"), "{err}");
+
+    let shared: Device = device.clone();
+    let volume = FatxVolume::open(shared, false).unwrap();
+    let mounted = match fx_mount::mount_with(volume, "Test", Some(point), &options) {
+        Ok(mounted) => mounted,
+        Err(err) => {
+            eprintln!("skipped: couldn't mount here: {err}");
+            return;
+        }
+    };
+    assert_eq!(mounted.deleted().map(|(count, _)| count), Some(2));
+
+    let mut names: Vec<_> = fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["Saves", "kept.txt"]);
+    let slot = dir.path().join("Saves").join("slot1.bin");
+    assert!(fs::read(&slot).unwrap() == big);
+    // from the middle, across clusters
+    let mut file = fs::File::open(&slot).unwrap();
+    let mut piece = [0u8; 100];
+    file.seek(SeekFrom::Start(65_500)).unwrap();
+    file.read_exact(&mut piece).unwrap();
+    assert_eq!(piece[..], big[65_500..65_600]);
+    assert!(fs::write(&slot, b"no").is_err());
+    assert!(fs::remove_file(&slot).is_err());
+    drop(file);
+    mounted.unmount().unwrap();
 }

@@ -109,6 +109,14 @@ pub struct DeletedEntry {
     pub(super) slot: usize,
 }
 
+impl DeletedEntry {
+    /// The first cluster of the folder it was found in, which tells what was in one folder from
+    /// what was in another that had the same name.
+    pub fn parent_cluster(&self) -> u32 {
+        self.parent_cluster
+    }
+}
+
 /// What was found.
 #[derive(Debug, Default)]
 pub struct Deleted {
@@ -406,6 +414,39 @@ impl FatxVolume {
             left -= count as u64;
         }
         Ok(entry.size - left)
+    }
+
+    /// Like `read_deleted`, a piece at a time: fills `buffer` with what the file held from
+    /// `offset` on and says how much that was. This is what a mount that shows deleted files
+    /// reads them with.
+    pub fn read_deleted_at(&self, entry: &DeletedEntry, offset: u64, buffer: &mut [u8]) -> Result<usize> {
+        if entry.is_folder || !entry.chances.can_be_read() {
+            return Err(Error::fatx(
+                ErrorKind::InvalidOperation,
+                format!("{} has nothing that can be read", entry.path),
+            ));
+        }
+        let cluster_size = self.geometry.cluster_size as u64;
+        let mut done = 0;
+        while done < buffer.len() {
+            let at = offset.saturating_add(done as u64);
+            if at >= entry.size {
+                break;
+            }
+            let Some(&cluster) = entry.clusters.get((at / cluster_size) as usize) else {
+                break;
+            };
+            let within = at % cluster_size;
+            let count = (cluster_size - within)
+                .min(entry.size - at)
+                .min((buffer.len() - done) as u64) as usize;
+            self.device.read_at(
+                self.geometry.cluster_offset(cluster) + within,
+                &mut buffer[done..done + count],
+            )?;
+            done += count;
+        }
+        Ok(done)
     }
 
     /// An entry that is deleted and could be a real one, from the 64 bytes it is in.

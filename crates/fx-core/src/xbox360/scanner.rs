@@ -155,8 +155,13 @@ fn scan_memory_unit(device: &dyn BlockDevice) -> Result<Option<DriveScan>> {
         return Ok(None);
     }
     let mut partitions = Vec::new();
-    for spec in layout::memory_unit_partitions(length) {
+    for mut spec in layout::memory_unit_partitions(length) {
         let flavor = signature_at(device, spec.offset)?;
+        // the system cache is only FATX when it says so, which a unit that was formatted with a
+        // PC tool does
+        if !spec.is_fatx() && flavor.is_some() {
+            spec.file_system = PartitionFileSystem::Fatx;
+        }
         partitions.push(DetectedPartition {
             spec,
             has_signature: flavor.is_some(),

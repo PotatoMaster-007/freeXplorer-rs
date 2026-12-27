@@ -17,8 +17,9 @@ freexplorer-rs-gui [archivo-de-copia ...] [--no-elevate]
 ```
 
 Abrir un disco real necesita permisos de administrador. En Windows la ventana los pide una vez, al arrancar
-(`--no-elevate` lo evita, solo para mirar archivos de imagen); en Linux y macOS arráncala con `sudo`, o en Linux da acceso
-a tu usuario al disco con una regla de udev (mira [COMPILAR.md](COMPILAR.md#usarlo-sin-root-linux)). Cualquier archivo que
+(`--no-elevate` lo evita, solo para mirar archivos de imagen). En Linux arráncala como tu usuario: cuando eliges un disco que no
+puedes abrir, polkit pide la contraseña y un ayudante lo abre por ti (hace falta un agente polkit; mira
+[COMPILAR.md](COMPILAR.md#usarlo-sin-root-linux), que también explica la regla de udev). En macOS arráncala con `sudo`. Cualquier archivo que
 pongas en la línea de comandos se abre como si lo hubieras cargado con *Load backup...*. Las carpetas
 (una memoria USB) no: se cargan con *Load USB drive...*.
 
@@ -64,21 +65,34 @@ archivos montados) no se pueden escribir desde la ventana.
 | **Allow writing when mounting** | márcalo para poder escribir en el montaje. Desactivado cada vez que arranca el programa | `--rw` |
 | **Mount options...** | mira más abajo | `--diff`, `--cutname`, `--folder`, `--uid`, `--gid`, `--mask` |
 | **Try-out changes...** | aparece mientras el modo de prueba está activado: revisar, aplicar o descartar los cambios. Mira más abajo | `diff list`, `diff apply`, `diff discard` |
-| **Check** | busca daños en la partición seleccionada (solo lectura). También mira dentro del archivo de cambios mientras el modo de prueba está activado | `fsck` (sin `--fix`) |
+| **Check** | busca daños en la partición seleccionada (solo lectura). También mira dentro del archivo de cambios mientras el modo de prueba está activado. Si encuentra algo, ofrece *Repair...* | `fsck`, `fsck --fix` |
 | **Label...** | muestra la etiqueta del volumen y la cambia (15 caracteres como máximo; vacía la quita). Necesita la partición desmontada | `label` |
-| **Browse...** | enseña las carpetas de la partición seleccionada, copia archivos hacia dentro y hacia fuera y los borra, sin montar. Mira más abajo | `ls`, `get`, `put`, `rm` |
+| **Browse...** | enseña las carpetas de la partición seleccionada, copia archivos hacia dentro y hacia fuera, los borra, renombra y mueve, y crea carpetas, sin montar. Mira más abajo | `ls`, `get`, `put`, `rm`, `mv`, `mkdir` |
 | **Recover...** | busca archivos borrados en la partición seleccionada. Mira más abajo. Necesita la partición desmontada | `recover` |
 | **Format...** | borra particiones. Mira más abajo | `format` |
 
-Reparar un volumen dañado (`fsck --fix`), crear carpetas, mover, renombrar y copiar de un disco con sectores ilegibles
-(`get --tolerate-read-errors`) son, por ahora, solo de la línea de comandos.
+## Repair
+
+*Repair...*, en la ventana con el resultado de *Check*, hace lo mismo que `fsck --fix`: pregunta antes de cada arreglo, diciendo
+dónde está el problema y si decir que sí puede perder datos.
+
+- **Yes** / **No**: hacer o no ese arreglo. Si dices que no, puede ofrecer otra salida para el mismo problema.
+- **All the safe ones**: desde ahí, sí a todo lo que no pierde nada y no a lo demás, sin preguntar.
+- **Stop**: no hacer más cambios. Lo ya aceptado se queda.
+
+La partición no puede estar montada. Los arreglos cambian el volumen: haz copia antes, o ensaya con el modo de prueba (van al
+archivo de cambios). Al terminar se comprueba otra vez y se muestra el resumen.
 
 ## Browse
 
 *Browse...* pone un explorador donde estaba la lista de particiones. La partición no puede estar montada. Pulsa una carpeta
 para abrirla, *Up* para volver atrás y *Close* para regresar a las particiones.
 
-- **Copy to computer...** copia lo marcado a la carpeta que elijas. El disco solo se lee.
+- **Copy to computer...** copia lo marcado a la carpeta que elijas. El disco solo se lee. Con *Skip unreadable parts*, lo que no
+  se puede leer sale como ceros y se lista en un `unreadable.bad-sectors.txt` en esa carpeta, en vez de parar la copia (64 MB
+  ilegibles seguidos sí la paran).
+- **New folder...**, **Rename...** (con una sola cosa marcada) y **Move...**. Para mover, marca, pulsa *Move...*, abre la carpeta
+  de destino y pulsa *Move here*. Renombrar nunca reemplaza nada; mover reemplaza solo con *Replace existing*.
 - **Add files...** y **Add folder...** copian a la carpeta que se ve. Un archivo que ya existe se deja y se avisa, salvo que
   marques *Replace existing*. Con *Verify*, activado por defecto, cada archivo se vuelve a leer y se compara por SHA-256, y
   al final se comprueba el volumen.
@@ -118,6 +132,9 @@ comandos con el mismo nombre).
   muestra una pequeña nota *Try-out*. Elige dónde guardar los cambios (`.fxdiff`); un archivo que ya existe se vuelve a usar,
   con sus cambios dentro, y solo sirve para el disco para el que se hizo (el mismo disco por otro puerto o adaptador, con
   sectores de 512 o de 4096 bytes, sigue sirviendo).
+- **Show deleted files (read-only)** (Linux y macOS): el montaje enseña también lo borrado que aún se puede leer, en su sitio,
+  como `fusefatx -r` (mira [`mount --deleted`](CLI.md#montar)). Hay que dejar *Allow writing* sin marcar. No se recuerda de una
+  vez para otra.
 - **Shorten names longer than 42 characters**, para que el explorador de archivos pueda guardarlos: se convierten en el
   principio del nombre, una `~` y un código corto.
 - **Who the files belong to** (Linux y macOS): propietario y grupo como números, y una máscara de permisos. Cuando se arranca

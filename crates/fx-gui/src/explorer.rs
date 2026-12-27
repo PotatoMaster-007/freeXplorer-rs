@@ -25,6 +25,13 @@ pub struct Listing {
     pub rows: Vec<ExplorerRow>,
 }
 
+/// What was ticked when "Move..." was pressed, waiting for the folder it goes to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Moving {
+    pub from: String,
+    pub paths: Vec<String>,
+}
+
 #[derive(Debug, Clone)]
 pub struct Explorer {
     /// The drive it was opened on.
@@ -39,6 +46,9 @@ pub struct Explorer {
     pub verify: bool,
     /// Write over files that are there already.
     pub replace: bool,
+    /// Copy what can be read of a damaged file, with zeros for the rest, instead of stopping.
+    pub tolerate: bool,
+    pub moving: Option<Moving>,
 }
 
 impl Explorer {
@@ -51,7 +61,32 @@ impl Explorer {
             chosen: BTreeSet::new(),
             verify: true,
             replace: false,
+            tolerate: false,
+            moving: None,
         }
+    }
+
+    /// Starts moving what is ticked: the next step is to open the folder it goes to.
+    pub fn start_move(&mut self) {
+        if !self.chosen.is_empty() {
+            self.moving = Some(Moving {
+                from: self.path.clone(),
+                paths: self.chosen_paths(),
+            });
+            self.chosen.clear();
+        }
+    }
+
+    /// Whether what is being moved can go into the folder shown: not where it already is, and no
+    /// folder into itself.
+    pub fn can_move_here(&self) -> bool {
+        let Some(moving) = &self.moving else { return false };
+        let here = self.path.to_lowercase();
+        self.path != moving.from
+            && !moving.paths.iter().any(|moved| {
+                let moved = moved.to_lowercase();
+                here == moved || here.starts_with(&format!("{moved}\\"))
+            })
     }
 
     /// Takes what was read. What was ticked stays ticked if the folder is the same one and the
@@ -155,6 +190,9 @@ enum Action {
     AddFiles,
     AddFolder,
     Delete,
+    NewFolder,
+    Rename,
+    MoveHere,
     Close,
 }
 
@@ -211,12 +249,49 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
                 if ui.add_enabled(!busy && some, Button::new("Delete...")).clicked() {
                     action = Action::Delete;
                 }
+                if ui.add_enabled(!busy, Button::new("New folder...")).clicked() {
+                    action = Action::NewFolder;
+                }
+                let one = explorer.chosen.len() == 1;
+                if ui.add_enabled(!busy && one, Button::new("Rename...")).clicked() {
+                    action = Action::Rename;
+                }
+                let moving = explorer.moving.is_some();
+                if ui
+                    .add_enabled(!busy && some && !moving, Button::new("Move..."))
+                    .clicked()
+                {
+                    explorer.start_move();
+                }
                 ui.add_space(8.0);
                 ui.checkbox(&mut explorer.replace, "Replace existing")
                     .on_hover_text("Adding or copying writes over files that are there already");
                 ui.checkbox(&mut explorer.verify, "Verify")
                     .on_hover_text("Read back what is added, compare it by SHA-256 and check the volume afterwards");
+                ui.checkbox(&mut explorer.tolerate, "Skip unreadable parts")
+                    .on_hover_text(
+                        "When copying to the computer, what the drive can't read comes out as zeros and is listed in a file, instead of stopping the copy",
+                    );
             });
+            if let Some(count) = explorer.moving.as_ref().map(|m| m.paths.len()) {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new(format!(
+                            "Moving {count} item(s): open the folder they go to, then press Move here."
+                        ))
+                        .color(p.note),
+                    );
+                    if ui
+                        .add_enabled(!busy && explorer.can_move_here(), Button::new("Move here"))
+                        .clicked()
+                    {
+                        action = Action::MoveHere;
+                    }
+                    if ui.add_enabled(!busy, Button::new("Cancel")).clicked() {
+                        explorer.moving = None;
+                    }
+                });
+            }
             ui.label(
                 RichText::new(Explorer::effect(changes.as_deref(), is_image))
                     .color(if changes.is_some() { p.note } else { p.muted })
@@ -292,6 +367,9 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
         Action::Go(path) => app.explorer_go(path),
         Action::Close => app.explorer = None,
         Action::Delete => app.explorer_delete(),
+        Action::NewFolder => app.explorer_ask_new_folder(),
+        Action::Rename => app.explorer_ask_rename(),
+        Action::MoveHere => app.explorer_move_here(),
         Action::CopyOut => {
             if let Some(folder) = rfd::FileDialog::new().set_title("Where to copy them").pick_folder() {
                 app.explorer_copy_out(folder);
@@ -376,6 +454,21 @@ mod tests {
             rows: vec![row("a.bin", false, 1)],
         });
         assert!(explorer.chosen.is_empty());
+    }
+
+    #[test]
+    fn a_move_needs_another_folder_that_isnt_inside_what_is_moved() {
+        let mut explorer = explorer();
+        explorer.toggle("Content", true);
+        explorer.start_move();
+        assert!(explorer.chosen.is_empty());
+        assert!(!explorer.can_move_here(), "it is there already");
+        explorer.path = "\\Content".into();
+        assert!(!explorer.can_move_here(), "into itself");
+        explorer.path = "\\content\\0000".into();
+        assert!(!explorer.can_move_here(), "into what is inside it");
+        explorer.path = "\\Content2".into();
+        assert!(explorer.can_move_here());
     }
 
     #[test]

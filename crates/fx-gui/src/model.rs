@@ -1001,6 +1001,9 @@ pub struct MountChoices {
     pub owner: String,
     pub group: String,
     pub mask: String,
+    /// Linux and macOS: also show what was deleted. Makes the mount read-only, and isn't
+    /// remembered from one run to the next, so that it never does that by surprise.
+    pub show_deleted: bool,
 }
 
 /// Octal like a umask, 022 or 0077. None if it isn't one.
@@ -1102,6 +1105,7 @@ impl MountChoices {
             gid: id(&self.group),
             mask: parse_mask(&self.mask),
             fuse_options: Vec::new(),
+            show_deleted: self.show_deleted && !cfg!(windows),
         }
     }
 
@@ -1120,6 +1124,9 @@ impl MountChoices {
         }
         if self.cut_names {
             parts.push("long names are shortened".into());
+        }
+        if self.show_deleted {
+            parts.push("deleted files are shown (read-only)".into());
         }
         (!parts.is_empty()).then(|| parts.join(", "))
     }
@@ -1799,6 +1806,8 @@ mod tests {
         info.sectors.insert(
             "5".into(),
             SecuritySector {
+                firmware: String::new(),
+                model: String::new(),
                 serial: "WD-TEST".into(),
                 claimed_length: 4 << 20,
             },

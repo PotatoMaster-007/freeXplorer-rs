@@ -17,7 +17,7 @@ use crate::{CliError, Context, Outcome, say, say_err};
 const READY: &str = "@@mounted@@";
 
 // mount <target> [partition|all] [--rw] [--letter X: | --folder PATH] [--hold SECONDS]
-//     [--uid N] [--gid N] [--mask 022] [-o options] [--background [--log FILE]]
+//     [--uid N] [--gid N] [--mask 022] [-o options] [--deleted] [--background [--log FILE]]
 pub fn mount(args: &[String], ctx: &mut Context) -> Outcome {
     let a = Args::parse(
         args,
@@ -36,6 +36,7 @@ pub fn mount(args: &[String], ctx: &mut Context) -> Outcome {
         "log",
         "background",
         "daemon",
+        "deleted",
         // only ever given by the program to itself, see spawn_background
         "background-child",
     ]))?;
@@ -46,7 +47,7 @@ pub fn mount(args: &[String], ctx: &mut Context) -> Outcome {
             "--letter is for Windows, give a folder with --folder PATH instead".into(),
         ));
     }
-    for only_here in ["uid", "gid", "mask", "o", "background", "daemon", "log"] {
+    for only_here in ["uid", "gid", "mask", "o", "background", "daemon", "log", "deleted"] {
         if cfg!(windows) && a.has(only_here) {
             return Err(CliError::Usage(format!(
                 "--{only_here} is for Linux and macOS, Windows has no use for it"
@@ -70,6 +71,11 @@ pub fn mount(args: &[String], ctx: &mut Context) -> Outcome {
         ));
     }
     let write = a.has("rw") || asks_rw;
+    if write && a.has("deleted") {
+        return Err(CliError::Usage(
+            "--deleted shows what was deleted on a read-only mount only, leave --rw out".into(),
+        ));
+    }
 
     let child = a.has("background-child");
     // The copy that carries on in the background leaves the terminal's session, so that closing the
@@ -94,6 +100,7 @@ pub fn mount(args: &[String], ctx: &mut Context) -> Outcome {
         gid: a.get("gid").map(|t| parse_id(t, "gid")).transpose()?,
         mask: a.get("mask").map(parse_mask).transpose()?,
         fuse_options: listed.iter().map(|o| o.to_string()).collect(),
+        show_deleted: a.has("deleted"),
     };
 
     if !fx_mount::driver_installed() {
@@ -167,6 +174,15 @@ pub fn mount(args: &[String], ctx: &mut Context) -> Outcome {
                 m.mount_point(),
                 if m.read_only() { "read-only" } else { "read/write" }
             );
+            if let Some((count, notes)) = m.deleted() {
+                for note in notes {
+                    say!(ctx, "note: {note}");
+                }
+                say!(
+                    ctx,
+                    "{count} deleted file(s) and folder(s) shown with the rest. \"recover\" says how sure each one is."
+                );
+            }
             mounted.push(m);
         }
 

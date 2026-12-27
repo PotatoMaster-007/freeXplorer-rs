@@ -6,6 +6,20 @@ Esta revisión prepara la siguiente candidata del fork, **1.0.0-rc.3**. Las etiq
 
 Esta copia incorpora correcciones y mejoras al código fuente. No significa que se haya certificado el programa para todas las unidades físicas: nada se probó con un disco Xbox 360 real. Sí se ejecutaron, con Rust 1.100 en Linux, `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` y `cargo test --workspace`, y las tres pasan. Está declarado Rust 1.95 como versión mínima porque lo exige egui 0.37.
 
+## Cambios del 26 de diciembre de 2026
+
+- **Paquete de Arch** (`packaging/arch/PKGBUILD`, `freexplorer-rs-git`) y **AppImage** (`packaging/appimage/`, y un trabajo
+  nuevo en `release.yml`).
+- **`info`:** modelo y firmware del sector de seguridad y, en una USB, quién la configuró, ID de dispositivo y velocidades.
+- **Unidades de memoria:** la *System Cache* pasa a ser una caché de consola (SFCX) salvo que lleve la firma `XTAF`.
+- **Ayudante polkit** (`freexplorer-rs-helper`): root solo abre el disco y pasa el descriptor a la ventana.
+- **Ventana:** *Repair...* (`fsck --fix`), carpeta nueva, renombrar, mover y *Skip unreadable parts*.
+- **Borrados en el montaje:** `mount --deleted` y *Show deleted files*, de solo lectura.
+
+Probado con imágenes, con montajes FUSE reales, con un dispositivo *loop* para el ayudante, construyendo el paquete con
+`makepkg` en Ubuntu y ejecutando la AppImage. **Sin probar:** un disco o USB de Xbox 360 real, una unidad de memoria real, un
+agente polkit real, el paquete instalado en Arch y los trabajos nuevos de GitHub Actions.
+
 ## Cambios de 1.0.0-rc.3
 
 - **`diff undo`** (`changes.rs`, `overlay.rs`): copia de vuelta solo los bloques que `diff apply` escribió. Cada uno se comprueba contra el SHA-256 original guardado en el archivo de cambios, el disco no puede haber cambiado, y antes de escribir se simula el resultado y se le pasa `fsck`. Se puede continuar si se interrumpe.
@@ -28,6 +42,25 @@ Solo cambian archivos Markdown; el código no se tocó ni se compiló. Se contra
 - Combinado con la 1.0.0-rc.3: el plan de pruebas físicas incorpora `rescue` y `diff undo`, y la guía de la ventana la
   comparación rápida.
 
+## Actualización de la documentación (26 de diciembre de 2026)
+
+Solo cambian archivos Markdown; el código no se tocó ni se compiló.
+
+- [Velocity-Next](https://github.com/Mordaur/Velocity-Next) pasa a ser la referencia principal, por delante de free60, FATXplorer, FATX y el original.
+- La comparativa empieza ahora por si esta versión cumple esos estándares, y lista lo que se podría tomar de Velocity-Next.
+- Detectado al comparar: en la partición de datos de una USB la consola usaría entradas de 4 bytes y el programa las elige
+  por tamaño. También acepta finales de cadena que la consola vería dañados.
+- La wiki de Velocity-Next se leyó por extractos de buscador, así que puede haber detalles sin ver.
+
+## Actualización de la documentación (27 de diciembre de 2026)
+
+Solo cambian archivos Markdown; el código no se tocó ni se compiló.
+
+- La comparativa se pone al día con los cambios del 26 de diciembre: sector de seguridad, unidades de memoria, ayudante
+  polkit, ventana, `mount --deleted`, paquete de Arch y AppImage.
+- El ancho de la FAT en la partición de datos de una USB sigue igual (punto 17).
+- El plan de pruebas físicas incorpora las funciones nuevas.
+
 ## Estado de la lista de trabajo
 
 | punto | estado |
@@ -44,14 +77,16 @@ Solo cambian archivos Markdown; el código no se tocó ni se compiló. Se contra
 | 7. Fuzzing con `cargo-fuzz` | hecho (cuatro objetivos), con un fallo real corregido |
 | Reducir la superficie `unsafe` de Windows | hecho: Win32 de alto nivel, Registro, carga de DLL y UAC usan envoltorios seguros; quedan 10 expresiones FFI `unsafe` explícitas en tres áreas específicas de Windows |
 | 8. API tipada en `fx-core` para revisar, aplicar y descartar | hecho: `fx-core/src/changes.rs` y `transfer.rs`; la ventana ya no lee texto de la línea de comandos |
-| 9. Ayudante con privilegios (polkit/`pkexec`) para la ventana | pendiente (el uso con grupo y regla udev cubre la necesidad de fondo) |
+| 9. Ayudante con privilegios (polkit/`pkexec`) para la ventana | hecho: `freexplorer-rs-helper`; probado con un `pkexec` simulado, no con un agente polkit real |
 | 10. `fsck --fix` de verdad | hecho: cadenas, tamaños, compartidos, huérfanos a `lost_found`, y carpetas ilegibles (marcar entradas, terminar en 4096, sacar la carpeta con nota); con pruebas de daños aleatorios |
 | 11. `diff list` rápido | hecho: solo lee lo que puede diferir; `--full` lo lee todo |
 | 12. Recuperación al estilo `ddrescue` | hecho como `rescue`; probado con un disco simulado y la compatibilidad de mapas con GNU ddrescue 1.27, no con un disco que falle de verdad |
 | 13. Orden de escritura del volumen con barreras y bloques de 4096 | pendiente |
-| 14. Explorador integrado | explorador hecho (*Browse...*); `fsck --fix`, `get` tolerante, crear carpeta y mover siguen solo en la línea de comandos |
+| 14. Explorador integrado | hecho: *Browse...*, con carpeta nueva, renombrar, mover y copia tolerante; `fsck --fix` en *Check* |
 | 15. Posible integración con [xdvdfs](https://github.com/antangelo/xdvdfs) para discos de juego de Xbox clásico y Xbox 360 | por estudiar; alcance e ideas en la [comparativa](docs/es/COMPARATIVA.md#posible-integración-con-xdvdfs) |
 | 16. Abrir en solo lectura las cachés (`syscache`, `gamecache`) de un disco duro de 360 cuando contengan FATX | pendiente; detalle en la [comparativa](docs/es/COMPARATIVA.md#particiones-de-caché-de-un-disco-duro-de-360) |
+| 17. Entradas de 4 bytes en la partición de datos de una USB | por confirmar con una memoria real y corregir; [comparativa](docs/es/COMPARATIVA.md#1-cumple-esta-versión-los-estándares) |
+| 18. Ideas tomadas de Velocity-Next (finales de cadena, sector de seguridad, nombres legibles, paquetes STFS y SVOD) | por estudiar; [comparativa](docs/es/COMPARATIVA.md#2-cosas-de-velocity-next-que-se-podrían-agregar) |
 
 ## Correcciones
 
@@ -127,7 +162,7 @@ La documentación se rehízo para reflejar el estado actual: `README.md` es ahor
 - El `.fxdiff` sigue pidiendo el mismo tamaño exacto del disco: un adaptador que recorte el último sector incompleto presentaría otro tamaño y se rechazaría. Un `.fxdiff` creado con esta versión no lo abre la anterior (la identidad cambió), aunque esta sí abre los de la anterior.
 - `fsck --fix` y `recover` solo se probaron con imágenes, con daños simulados y con fuzzing. Sacar una carpeta del árbol pierde los nombres de lo que había dentro: está pensado para imágenes o copias, no para el único ejemplar de los datos.
 - El fuzzing del lector de `.fxdiff` apenas pasa de la cabecera, porque cada registro lleva un SHA-256 que un fuzzer no puede adivinar. El resto lo cubren las pruebas normales.
-- La ventana no repara (`fsck --fix`), y su explorador no crea carpetas, mueve ni renombra: eso es solo de la línea de comandos por ahora.
+- Desde el 26 de diciembre la ventana repara y su explorador crea carpetas, mueve y renombra. Siguen sin estar en ella `new-image`, `rescue` ni `diff undo`.
 - **Corregido:** si en una carpeta quedaban entradas después de la marca de fin, `put`, `mkdir` y `mv` podían escribir en esa marca y hacer reaparecer una entrada vieja con los clústeres libres. Ahora esas entradas quedan marcadas como borradas al escribir donde estaba el fin.
 - **Cambio de comportamiento:** el primer Ctrl+C durante `get` o `put` ahora detiene la copia y borra el archivo que iba a medias (antes no lo atendían y hacía falta un segundo Ctrl+C, que cortaba el programa).
 - La secuencia de validación para una unidad física está en `PHYSICAL_DISK_TEST_PLAN.md`.

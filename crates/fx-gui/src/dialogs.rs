@@ -3,9 +3,10 @@
 use std::path::PathBuf;
 
 use eframe::egui::{self, Button, Color32, CornerRadius, Frame, Key, Margin, RichText, Stroke, TextEdit};
-use fx_core::fatx::Recoverability;
+use fx_core::fatx::{Proposal, Recoverability};
 
-use crate::app::{App, Modal};
+use crate::app::{App, Modal, NameFor};
+use crate::jobs::Answer;
 use crate::model::{
     BackupForm, CLUSTER_CHOICES, ChangesForm, ChangesStep, FormatForm, LabelForm, MountChoices, RecoverForm,
     RestoreForm,
@@ -99,6 +100,42 @@ pub fn modals(app: &mut App, ctx: &egui::Context) {
             }
             RecoverAction::CopyTo(folder) => {
                 app.recover_to_folder(*form, folder);
+                None
+            }
+        },
+        Modal::Name { what, mut text } => match name_window(ctx, &p, &what, &mut text) {
+            Outcome::Open => Some(Modal::Name { what, text }),
+            Outcome::Cancel => None,
+            Outcome::Accept => {
+                app.explorer_name_accepted(what, text);
+                None
+            }
+        },
+        Modal::Checked {
+            key,
+            part_id,
+            title,
+            text,
+            repairable,
+        } => match checked_window(ctx, &p, &title, &text, repairable) {
+            Outcome::Open => Some(Modal::Checked {
+                key,
+                part_id,
+                title,
+                text,
+                repairable,
+            }),
+            Outcome::Cancel => None,
+            Outcome::Accept => {
+                app.ask_repair(key, part_id);
+                None
+            }
+        },
+        Modal::Repair { proposal, reply } => match repair_window(ctx, &p, &proposal) {
+            None => Some(Modal::Repair { proposal, reply }),
+            Some(answer) => {
+                // the job waits for exactly this
+                let _ = reply.send(answer);
                 None
             }
         },
@@ -242,6 +279,126 @@ fn notice(ctx: &egui::Context, p: &Palette, title: &str, text: &str, error: bool
         });
     });
     done || escape(ctx)
+}
+
+/// Asks for the name of a new folder or a new name. FATX is strict about them, so what is wrong
+/// is said while typing.
+fn name_window(ctx: &egui::Context, p: &Palette, what: &NameFor, text: &mut String) -> Outcome {
+    let mut outcome = Outcome::Open;
+    let title = match what {
+        NameFor::NewFolder => "New folder".to_string(),
+        NameFor::Rename(old) => format!("Rename {old}"),
+    };
+    dialog(ctx, p, 460.0, |ui| {
+        heading(ui, &title);
+        ui.add_space(8.0);
+        let field = ui.add(TextEdit::singleline(text).desired_width(f32::INFINITY));
+        let fine = fx_core::fatx::name::is_valid(text);
+        if !fine && !text.is_empty() {
+            muted(
+                ui,
+                p,
+                "1 to 42 letters, digits, spaces and the punctuation FATX allows.",
+            );
+        }
+        ui.add_space(14.0);
+        let entered = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+        if !entered && ui.memory(|m| m.focused().is_none()) {
+            field.request_focus();
+        }
+        button_row(ui, |ui| {
+            if ui.button("Cancel").clicked() {
+                outcome = Outcome::Cancel;
+            }
+            if accent_button(ui, p, "OK", fine) || (entered && fine) {
+                outcome = Outcome::Accept;
+            }
+        });
+    });
+    if matches!(outcome, Outcome::Open) && escape(ctx) {
+        outcome = Outcome::Cancel;
+    }
+    outcome
+}
+
+/// What a check found, with the way to repair it. `Accept` asks for the repair.
+fn checked_window(ctx: &egui::Context, p: &Palette, title: &str, text: &str, repairable: bool) -> Outcome {
+    let mut outcome = Outcome::Open;
+    dialog(ctx, p, 560.0, |ui| {
+        heading(ui, title);
+        ui.add_space(8.0);
+        egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+            ui.label(text);
+        });
+        ui.add_space(14.0);
+        button_row(ui, |ui| {
+            if ui.add(Button::new("OK").min_size(egui::vec2(80.0, 0.0))).clicked() {
+                outcome = Outcome::Cancel;
+            }
+            if ui.button("Copy").clicked() {
+                ui.ctx().copy_text(text.to_string());
+            }
+            if repairable && ui.button("Repair...").clicked() {
+                outcome = Outcome::Accept;
+            }
+        });
+    });
+    if matches!(outcome, Outcome::Open) && escape(ctx) {
+        outcome = Outcome::Cancel;
+    }
+    outcome
+}
+
+/// One question of a repair. None while it isn't answered. Escape does nothing here, so that no
+/// answer is given by accident.
+fn repair_window(ctx: &egui::Context, p: &Palette, proposal: &Proposal) -> Option<Answer> {
+    let mut answer = None;
+    dialog(ctx, p, 560.0, |ui| {
+        heading(ui, "Repair");
+        ui.add_space(8.0);
+        if !proposal.path.is_empty() {
+            ui.label(RichText::new(&proposal.path).monospace());
+        }
+        ui.label(&proposal.problem);
+        ui.add_space(8.0);
+        ui.label(RichText::new(&proposal.question).strong());
+        ui.add_space(4.0);
+        muted(
+            ui,
+            p,
+            if proposal.safe {
+                "Saying yes loses nothing that can still be read."
+            } else {
+                "Saying yes can lose data."
+            },
+        );
+        ui.add_space(14.0);
+        button_row(ui, |ui| {
+            if ui
+                .button("Stop")
+                .on_hover_text("Make no more changes. What was already accepted stays.")
+                .clicked()
+            {
+                answer = Some(Answer::Stop);
+            }
+            if ui
+                .button("All the safe ones")
+                .on_hover_text(
+                    "From here on, say yes to every fix that loses nothing and no to the rest, without asking",
+                )
+                .clicked()
+            {
+                answer = Some(Answer::Safe);
+            }
+            if ui.add(Button::new("No").min_size(egui::vec2(70.0, 0.0))).clicked() {
+                answer = Some(Answer::No);
+            }
+            if ui.add(Button::new("Yes").min_size(egui::vec2(70.0, 0.0))).clicked() {
+                answer = Some(Answer::Yes);
+            }
+        });
+    });
+    answer
 }
 
 fn confirm_line(ui: &mut egui::Ui, p: &Palette, phrase: &str, text: &mut String) {
@@ -650,6 +807,14 @@ fn mount_options_window(ctx: &egui::Context, p: &Palette, choices: &mut MountCho
                 );
 
                 if !cfg!(windows) {
+                    ui.add_space(14.0);
+                    ui.checkbox(&mut choices.show_deleted, "Show deleted files (read-only)");
+                    under_checkbox(
+                        ui,
+                        p,
+                        "What can still be read of what was deleted shows up where it was, to copy it out, like fusefatx -r. How sure each one is, Recover... says. Untick \"Allow writing\" to use it.",
+                    );
+
                     ui.add_space(14.0);
                     ui.label("Who the files belong to");
                     ui.horizontal(|ui| {
@@ -1146,5 +1311,32 @@ mod tests {
             .drop_without_applying_deltas();
             assert!(matches!(outcome, Some(Outcome::Open)));
         }
+    }
+
+    #[test]
+    fn the_name_check_and_repair_windows_draw_and_wait_for_a_click() {
+        let ctx = egui::Context::default();
+        let p = theme::palette(false);
+        let proposal = Proposal {
+            kind: fx_core::fatx::ProposalKind::FixSize,
+            path: "\\a.bin".into(),
+            problem: "The size is wrong.".into(),
+            question: "Change it?".into(),
+            safe: false,
+            alternative: false,
+        };
+        let mut name = "slot".to_string();
+        for _ in 0..3 {
+            ctx.run_ui(egui::RawInput::default(), |ui| {
+                let ctx = ui.ctx().clone();
+                let outcome = name_window(&ctx, &p, &NameFor::NewFolder, &mut name);
+                assert!(matches!(outcome, Outcome::Open));
+                let outcome = checked_window(&ctx, &p, "Check", "Warning: x", true);
+                assert!(matches!(outcome, Outcome::Open));
+                assert_eq!(repair_window(&ctx, &p, &proposal), None);
+            })
+            .drop_without_applying_deltas();
+        }
+        assert_eq!(name, "slot");
     }
 }

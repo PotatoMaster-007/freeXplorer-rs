@@ -13,6 +13,8 @@ mod winfsp;
 use winfsp as sys;
 
 #[cfg(unix)]
+mod deleted;
+#[cfg(unix)]
 mod fuse;
 #[cfg(unix)]
 mod mountpoint;
@@ -50,6 +52,8 @@ pub struct MountOptions {
     /// noexec, nosuid, auto_unmount and so on. Anything not known is handed to FUSE as it is.
     /// Read-only or not is decided by how the volume was opened, not here.
     pub fuse_options: Vec<String>,
+    /// Also show what was deleted, where it was, to copy it out. Only for a read-only mount.
+    pub show_deleted: bool,
 }
 
 /// What would happen if a partition was mounted on a folder, found out before trying.
@@ -120,6 +124,19 @@ impl Mounted {
         self.0.read_only()
     }
 
+    /// How many deleted files and folders are shown, when `show_deleted` asked for them, and
+    /// what the search for them has to say.
+    pub fn deleted(&self) -> Option<(usize, &[String])> {
+        #[cfg(unix)]
+        {
+            self.0.deleted()
+        }
+        #[cfg(not(unix))]
+        {
+            None
+        }
+    }
+
     /// True once something other than this program has unmounted it, `fusermount3 -u` or
     /// `umount` for instance. The volume still has to be unmounted here to save what was left.
     pub fn finished(&self) -> bool {
@@ -159,7 +176,11 @@ pub fn mount_with(
     }
     #[cfg(not(unix))]
     {
-        let _ = options;
+        if options.show_deleted {
+            return Err(MountError(
+                "showing deleted files in a mount only works on Linux and macOS".into(),
+            ));
+        }
         sys::mount(volume, label, point).map(Mounted)
     }
 }

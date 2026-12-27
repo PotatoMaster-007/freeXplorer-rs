@@ -25,8 +25,9 @@ It was written from public documentation of the file system. No code from any ot
 - **Undo applied changes** (`diff undo`) by copying back only the blocks that were written.
 - **Copy files off a damaged volume** with `get`, including past parts that can't be read.
 
-The window has the first seven, with some limits: it checks volumes but doesn't repair them, its explorer copies and
-deletes but doesn't make folders, move or rename, and it doesn't make empty images. [The command line](docs/CLI.md) has all of them.
+The window has the first seven, repairing included, and its explorer also makes folders, moves, renames and copies past
+unreadable parts; what it doesn't do is make empty images. [The command line](docs/CLI.md) has all of them. A read-only mount
+can also show what was deleted (`mount --deleted`, or *Show deleted files* in *Mount options*).
 
 ## Documentation
 
@@ -36,7 +37,7 @@ deletes but doesn't make folders, move or rename, and it doesn't make empty imag
 | [docs/CLI.md](docs/CLI.md) | the command line: every command and option explained, recipes, and the files it makes |
 | [README.es.md](README.es.md) and `docs/es/` | all of this in Spanish |
 | [docs/BUILDING.md](docs/BUILDING.md) | what you need, how to build, install, run without root on Linux, check your build, GitHub Actions and troubleshooting |
-| [docs/COMPARISON.md](docs/COMPARISON.md) and [docs/es/COMPARATIVA.md](docs/es/COMPARATIVA.md) | comparison with FATX, FATXplorer and the original freeXplorer-rs, in English and Spanish |
+| [docs/COMPARISON.md](docs/COMPARISON.md) and [docs/es/COMPARATIVA.md](docs/es/COMPARATIVA.md) | whether it meets the standards, and comparison with Velocity-Next, free60, FATXplorer, FATX and the original, in English and Spanish |
 | [docs/GITHUB.md](docs/GITHUB.md) and [docs/es/GITHUB.md](docs/es/GITHUB.md) | how to work with the fork, enable Actions, sync upstream and publish releases |
 | `man freexplorer-rs`, `man freexplorer-rs-gui` | the same as manual pages ([man/](man/), in Spanish in [man/es/](man/es/)) |
 | [fuzz/README.md](fuzz/README.md) | the fuzz targets |
@@ -45,9 +46,9 @@ deletes but doesn't make folders, move or rename, and it doesn't make empty imag
 
 ## GitHub Actions and releases
 
-The fork includes four workflows: `ci.yml` checks, lints (Clippy) and tests the workspace on Linux x86_64/ARM64, Windows x86_64/ARM64 and macOS Intel/Apple silicon, with a command-line smoke test on each (formatting is checked on Linux x86_64 only). `coverage.yml` runs the tests under `cargo llvm-cov` on Linux x86_64 and uploads HTML, LCOV, JSON and text reports. `fuzz.yml` runs four bounded fuzz targets: on pull requests that touch the core or the targets, weekly and on demand. `release.yml` validates the code again and builds six downloadable CLI/GUI bundles when a `v*` tag is pushed: Linux x86_64/ARM64, Windows x86_64/ARM64, and macOS Intel/Apple silicon. Each archive has a SHA-256 file. A hyphenated tag such as `v1.0.0-rc.3` is published as a pre-release.
+The fork includes four workflows: `ci.yml` checks, lints (Clippy) and tests the workspace on Linux x86_64/ARM64, Windows x86_64/ARM64 and macOS Intel/Apple silicon, with a command-line smoke test on each (formatting is checked on Linux x86_64 only). `coverage.yml` runs the tests under `cargo llvm-cov` on Linux x86_64 and uploads HTML, LCOV, JSON and text reports. `fuzz.yml` runs four bounded fuzz targets: on pull requests that touch the core or the targets, weekly and on demand. `release.yml` validates the code again and builds six downloadable CLI/GUI bundles when a `v*` tag is pushed: Linux x86_64/ARM64, Windows x86_64/ARM64, and macOS Intel/Apple silicon, plus an AppImage for Linux x86_64 and ARM64. Each file has a SHA-256 file. A hyphenated tag such as `v1.0.0-rc.3` is published as a pre-release.
 
-Both Linux bundles use Ubuntu 24.04 (glibc 2.39), so they may not run on distributions with older glibc. macOS builds are not signed or notarized; Windows binaries are not Authenticode-signed. Successful compilation does not prove that mounting or physical-drive operations work on every platform. See [docs/BUILDING.md](docs/BUILDING.md#github-actions) and [docs/GITHUB.md](docs/GITHUB.md).
+Both Linux `tar.gz` bundles use Ubuntu 24.04 (glibc 2.39), so they may not run on distributions with older glibc; the AppImages are built on Ubuntu 22.04 (glibc 2.35). macOS builds are not signed or notarized; Windows binaries are not Authenticode-signed. Successful compilation does not prove that mounting or physical-drive operations work on every platform. See [docs/BUILDING.md](docs/BUILDING.md#github-actions) and [docs/GITHUB.md](docs/GITHUB.md).
 
 ## Where it is
 
@@ -74,6 +75,28 @@ freeXplorer-rs writes to disks. Formatting and restoring a backup erase whatever
 
 The program refuses to write to the disk the computer is running from, and to any disk that has drive letters unless you pass `--allow-pc-disk`. Writable file operations and read/write mounts run a filesystem check first and refuse volumes with structural errors; copying files off (`get`, `recover`, `backup`, read-only mounts) still works on them. To put such a volume right there is `fsck --fix`, which asks before every repair. It changes the volume, so try it with `--diff FILE` first or back the drive up, and read what taking a folder out means in the `fsck` part of [docs/CLI.md](docs/CLI.md). This is a guard and a repair tool, not a guarantee against hardware failure: back the disk up before writing to it, and use `--diff FILE` to rehearse changes without writing to the physical drive.
 
+## Installing
+
+**Arch Linux and derivatives** (CachyOS, EndeavourOS, Manjaro...), as a package with `makepkg`, from a clone of the repository:
+
+```
+cd packaging/arch
+FREEXPLORER_REPO="file://$(git rev-parse --show-toplevel)" makepkg -si
+```
+
+It installs the command line tool, the window, its menu entry, the manual and the helper that asks for the password to open a
+drive. Publishing it in the AUR: [docs/BUILDING.md](docs/BUILDING.md#arch-linux-pkgbuild).
+
+**Any Linux, with the AppImage** from the *Releases* page:
+
+```
+chmod +x freeXplorer-rs-*-x86_64.AppImage
+./freeXplorer-rs-*-x86_64.AppImage            # the window
+./freeXplorer-rs-*-x86_64.AppImage cli help   # the command line tool
+```
+
+To build it yourself: [docs/BUILDING.md](docs/BUILDING.md#appimage). The other systems have an archive on the same page.
+
 ## Quick start
 
 With the window: run `freexplorer-rs-gui`, pick a drive on the left, pick a partition, press **Mount**. It shows up as a drive or a folder, read-only unless you tick *Allow writing when mounting*.
@@ -96,14 +119,22 @@ To practise without risking anything: `freexplorer-rs new-image practice.img --s
 ## What you need
 
 - **Windows 10/11 x86_64 or Windows 11 ARM64**, for real drives and mounting. A graphics driver with OpenGL 2 (anything from the last ten years), the [Microsoft Visual C++ Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist) for the matching architecture (most PCs have it; install the x64 or ARM64 package as appropriate if `VCRUNTIME140.dll` is missing), and [WinFsp](https://winfsp.dev) only for mounting (`winget install WinFsp.WinFsp`, or the Install driver button).
-- **Administrator rights** to open a real drive. The window asks for them when it starts on Windows. On Linux and macOS start it with sudo, or on Linux give your user access to one drive with a udev rule ([how](docs/BUILDING.md#running-without-root-linux)).
+- **Administrator rights** to open a real drive. The window asks for them when it starts on Windows. On Linux it asks through polkit when you open a drive (Arch package, AppImage or the *Releases* archive), without running the window as root; you can also give your user access to one drive with a udev rule ([how](docs/BUILDING.md#running-without-root-linux)). On macOS, and for the command line tool, use sudo.
 - **Linux:** FUSE 3 (`sudo apt install fuse3`) for mounting; the Install driver button installs it with apt, dnf, pacman or zypper. For the window, OpenGL and the usual desktop libraries, which any desktop has. The Browse buttons use `xdg-desktop-portal`; without one, type the path instead.
 - **macOS:** [macFUSE](https://macfuse.github.io), which needs your approval in System Settings and a restart, so the Install driver button can only open its download page.
 
 To build it yourself you need [Rust](https://rustup.rs) 1.95 or newer: see [docs/BUILDING.md](docs/BUILDING.md).
 
+## Warning about small USB sticks
+
+According to the Velocity-Next wiki, the console uses 4-byte FAT entries on the data partition of a USB stick whatever its
+size. This program uses 2 bytes when the partition is under 1 GiB (with 16 KiB clusters). Until it has been checked with a
+real stick, **don't write to such a stick**: see the
+[comparison](docs/COMPARISON.md#1-does-this-version-meet-the-standards).
+
 ## Sources
 
+- [Velocity-Next](https://github.com/Mordaur/Velocity-Next) and its [wiki](https://github.com/Mordaur/Velocity-Next/wiki), the main reference for checking the rules of the format, without using its code
 - Free60 wiki, [FATX](https://free60.org/System-Software/Systems/FATX/) and [the Xbox 360 hard drive](https://free60.org/Hardware/Console/HDD/), for the file system layout and the partition offsets
 - [patatetom/xtaf](https://github.com/patatetom/xtaf), whose example output from a real drive was used to check the size calculations
 - [Coding FATX support for 2.6](https://lkml.iu.edu/hypermail/linux/kernel/0709.2/3089.html) on the Linux kernel mailing list, for the general shape of the format
@@ -112,7 +143,7 @@ To build it yourself you need [Rust](https://rustup.rs) 1.95 or newer: see [docs
 
 ## Not affiliated
 
-freeXplorer-rs has nothing to do with FATXplorer or its author, the xdvdfs project, or Microsoft. What the [comparison](docs/COMPARISON.md) says about FATXplorer comes only from its public pages. Xbox and Xbox 360 are trademarks of Microsoft.
+freeXplorer-rs has nothing to do with FATXplorer or its author, the Velocity-Next and xdvdfs projects, or Microsoft. What the [comparison](docs/COMPARISON.md) says about FATXplorer comes only from its public pages. Xbox and Xbox 360 are trademarks of Microsoft.
 
 ## License
 

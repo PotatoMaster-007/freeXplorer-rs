@@ -2209,3 +2209,63 @@ fn rescue_refuses_to_write_over_a_file_and_says_what_it_doesnt_understand() {
     let r = exec(&["rescue", s(&image), s(&dir.path().join("x.img")), "--retries", "lots"]);
     assert_eq!(r.code, 2, "{}{}", r.out, r.err);
 }
+
+#[test]
+fn info_says_what_the_security_sector_says_about_the_drive() {
+    use std::io::{Seek, SeekFrom, Write};
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("hdd.img");
+    assert_eq!(exec(&["new-image", s(&path), "--size", "6G"]).code, 0);
+    let mut file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+    for (at, bytes) in [
+        (0x2000u64, &b"5VP1ABCD            "[..]),
+        (0x2014, b"0002BSM1"),
+        (0x201C, b"ST9250315AS"),
+        (0x2058, &(((6u64 << 30) / 512) as u32).to_le_bytes()),
+    ] {
+        file.seek(SeekFrom::Start(at)).unwrap();
+        file.write_all(bytes).unwrap();
+    }
+    drop(file);
+
+    let r = exec(&["info", s(&path)]);
+    assert_eq!(r.code, 0, "{}", r.err);
+    for part in ["ST9250315AS", "0002BSM1", "5VP1ABCD", "12582912 (6 GB)"] {
+        assert!(r.out.contains(part), "{part}: {}", r.out);
+    }
+    let r = exec(&["info", s(&path), "--json"]);
+    assert!(r.out.contains("\"model\": \"ST9250315AS\""), "{}", r.out);
+    assert!(r.out.contains("\"firmware\": \"0002BSM1\""), "{}", r.out);
+    assert!(r.out.contains("\"usb\": null"), "{}", r.out);
+}
+
+#[test]
+fn info_says_who_set_a_usb_drive_up_and_how_fast_it_was() {
+    use std::io::{Seek, SeekFrom, Write};
+    let dir = TempDir::new().unwrap();
+    let stick = usb_stick(&dir);
+    let mut first = fs::OpenOptions::new()
+        .write(true)
+        .open(stick.join("Xbox360").join("Data0000"))
+        .unwrap();
+    for (at, bytes) in [
+        (0x228u64, &[0xABu8; 20][..]),
+        (0x23C, &0x228u32.to_be_bytes()),
+        (0x248, &14_000u16.to_be_bytes()),
+        (0x24A, &6_500u16.to_be_bytes()),
+    ] {
+        first.seek(SeekFrom::Start(at)).unwrap();
+        first.write_all(bytes).unwrap();
+    }
+    drop(first);
+
+    let r = exec(&["info", s(&stick)]);
+    assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+    assert!(r.out.contains("set up by an Xbox 360 console"), "{}", r.out);
+    assert!(r.out.contains(&"AB".repeat(20)), "{}", r.out);
+    assert!(r.out.contains("read 14000 KB/s, write 6500 KB/s"), "{}", r.out);
+
+    let r = exec(&["info", s(&stick), "--json"]);
+    assert!(r.out.contains("\"configured_by\": \"console\""), "{}", r.out);
+    assert!(r.out.contains("\"read_speed_kb_s\": 14000"), "{}", r.out);
+}

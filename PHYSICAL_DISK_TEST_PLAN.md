@@ -81,11 +81,21 @@ Do all of this with `new-image` or a backup copy, never with the only copy of yo
    Repeat, but write something to the image before undoing: it must refuse without writing anything.
 7. `rescue`. `rescue test.img copy.img` on a healthy image must give a copy with the same SHA-256 and leave the map
    `copy.img.map`. Stop it with Ctrl+C on a large image and run the same command again: it must go on where it was.
+8. **FAT width on a USB stick (read-only).** Set up a stick of 1 GB or less from the console, copy a file onto it with the
+   console and run `list`, `info` and `ls <stick> content` here. Copy the `Xbox360` folder first. If the file is not there or
+   the folder looks damaged, the console uses 4-byte entries and the program doesn't.
+9. **Polkit helper with a real agent.** Without sudo, pick in the window a test drive your user can't read: it must ask for
+   the password, open it read-only and not leave the window running as root. Cancel once.
+10. **Deleted files in a mount** (image or test drive). Delete a file and mount with `mount --deleted`: it must show up, with
+    the same content, and the drive must not change.
+11. **Repair from the window** (disposable image): *Check* and *Repair...* must end like `fsck --fix`.
+12. **Real memory unit:** `info` must show the *System Cache* as not FATX unless it has `XTAF`. Do not format it.
 
 ## Operations that must remain experimental
 
 Until they have been explicitly tested with disposable physical drives and the results verified in an Xbox 360, avoid:
 
+- **Writing to a USB stick whose data partition is under 1 GiB** (FAT width unconfirmed).
 - Formatting partitions on an original drive.
 - Running `diff undo` on a physical drive, or relying on `rescue` with a failing drive as the only possible copy without
   first seeing how it behaves with your adapter.

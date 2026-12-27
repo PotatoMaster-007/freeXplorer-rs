@@ -7,6 +7,9 @@ use crate::size;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SecuritySector {
     pub serial: String,
+    /// The revision of the drive's firmware, and its model, as the drive's maker wrote them.
+    pub firmware: String,
+    pub model: String,
     pub claimed_length: u64,
 }
 
@@ -14,18 +17,32 @@ pub struct SecuritySector {
 /// the first partition begins right after it.
 pub const HEADER_LENGTH: u64 = SYSTEM_CACHE_OFFSET;
 
-/// The serial number is the first 0x14 bytes, and the number of sectors the console may use is at +0x58.
+/// A field of text: printable ASCII, padded with spaces or zeros. Anything else is left out, so
+/// that a damaged sector can't put control characters on a terminal.
+fn text(raw: &[u8]) -> String {
+    let printable: String = raw
+        .iter()
+        .take_while(|&&b| b != 0)
+        .filter(|b| b.is_ascii_graphic() || **b == b' ')
+        .map(|&b| b as char)
+        .collect();
+    printable.trim().to_string()
+}
+
+/// The serial number is the first 0x14 bytes, the firmware revision the 8 at +0x14, the model the
+/// 0x28 at +0x1C, and the number of sectors the console may use is at +0x58 (free60, "Security
+/// Sector").
 pub fn read(device: &dyn BlockDevice) -> Result<Option<SecuritySector>> {
     if device.len() < SECURITY_SECTOR_OFFSET + 0x5C || !layout::looks_like_security_sector(device)? {
         return Ok(None);
     }
-    let raw = read_vec(device, SECURITY_SECTOR_OFFSET, 0x14)?;
-    let serial: String = raw.iter().map(|&b| b as char).collect::<String>();
-    let serial = serial.trim_matches(|c| c == '\0' || c == ' ').to_string();
+    let raw = read_vec(device, SECURITY_SECTOR_OFFSET, 0x44)?;
     let count = read_vec(device, SECURITY_SECTOR_OFFSET + 0x58, 4)?;
     let sectors = u32::from_le_bytes([count[0], count[1], count[2], count[3]]);
     Ok(Some(SecuritySector {
-        serial,
+        serial: text(&raw[..0x14]),
+        firmware: text(&raw[0x14..0x1C]),
+        model: text(&raw[0x1C..0x44]),
         claimed_length: sectors as u64 * 512,
     }))
 }
@@ -70,6 +87,19 @@ mod tests {
         let sector = read(&drive).unwrap().unwrap();
         assert_eq!(sector.serial, "WD-WXQ1A12B3456");
         assert_eq!(sector.claimed_length, 6 * GIB);
+    }
+
+    #[test]
+    fn the_firmware_and_model_are_read_without_their_padding() {
+        let drive = console_drive(6 * GIB, "S123", 6 * GIB);
+        drive.write_at(SECURITY_SECTOR_OFFSET + 0x14, b"0002BSM1").unwrap();
+        drive
+            .write_at(SECURITY_SECTOR_OFFSET + 0x1C, b"ST9250315AS\x1b[2J      \0\0\0\0")
+            .unwrap();
+        let sector = read(&drive).unwrap().unwrap();
+        assert_eq!(sector.firmware, "0002BSM1");
+        // the escape that would clear a terminal is gone
+        assert_eq!(sector.model, "ST9250315AS[2J");
     }
 
     #[test]

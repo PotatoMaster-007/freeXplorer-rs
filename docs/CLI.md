@@ -2,8 +2,9 @@
 
 **English** · [Español](es/CLI.md)
 
-`freexplorer-rs` is the command line program. Everything it does is also in [the window](GUI.md), except the
-things marked *command line only* below. `freexplorer-rs help` prints a short version of this page, and
+`freexplorer-rs` is the command line program. Almost everything it does is also in [the window](GUI.md); only here are,
+among other things, `new-image`, `rescue`, `diff undo`, `diff list --full`, `info --find-volumes` and `--json`.
+`freexplorer-rs help` prints a short version of this page, and
 `man freexplorer-rs` has the same in manual form.
 
 - [The basics](#the-basics): targets, partitions, paths, safety, exit status
@@ -64,6 +65,8 @@ console's own cache format), so they can't be browsed. A memory unit shows `sysc
 drive has only one FATX partition to open, and otherwise the command lists the ones to choose from.
 
 A USB stick a console set up shows `syscache`, `sysext`, `sysext2` and `content`, and there all four are FATX.
+**Don't write to a stick whose `content` is under 1 GiB** until its FAT layout has been confirmed (see the
+[comparison](COMPARISON.md#1-does-this-version-meet-the-standards)).
 
 ### Paths
 
@@ -109,6 +112,15 @@ physical` for a 512e drive), with a note when it isn't the 512-byte sectors a co
 Shows the partitions on a drive or image: name, size, offset, format and, for a disk, how it is addressed.
 `--usage` adds how much of each partition is used. `--find-volumes` reads the whole drive and says where every XTAF or FATX
 volume is, for a drive that isn't recognised (and the way to look at a USB stick that shows nothing).
+
+It also shows, when the drive has them:
+
+- **Security sector** (360 hard drive): model, firmware, serial number and the sectors the console may use.
+- **USB drive:** who set it up (an Xbox 360 console or Microsoft, by the size of the certificate), the device ID and the read and
+  write speeds in KB/s written down when it was set up. The signature isn't verified.
+
+On a memory unit, the *System Cache* is a console cache (SFCX in free60), not a FATX partition: it is only treated as FATX, and
+can be opened, when it really has the `XTAF` signature.
 
 ### `ls <target> [partition] [path] [-l]` (alias `dir`)
 
@@ -366,7 +378,7 @@ Deletes a changes file, after asking. It only deletes files that are changes fil
 
 ## Mounting
 
-### `mount <target> [partition|all] [--rw] [--letter X: | --folder PATH] [--hold SECONDS] [--uid N] [--gid N] [--mask 022] [-o OPTIONS] [--background [--log FILE]]`
+### `mount <target> [partition|all] [--rw] [--letter X: | --folder PATH] [--hold SECONDS] [--uid N] [--gid N] [--mask 022] [-o OPTIONS] [--deleted] [--background [--log FILE]]`
 
 Shows a partition as a drive (Windows) or a folder (Linux, macOS) in your file manager. It needs WinFsp on Windows,
 FUSE 3 on Linux and macFUSE on macOS. Read-only unless `--rw`.
@@ -374,6 +386,7 @@ FUSE 3 on Linux and macFUSE on macOS. Read-only unless `--rw`.
 | option | meaning |
 |---|---|
 | `--rw` | allow writing |
+| `--deleted` | Linux and macOS: also show deleted files and folders, where they were, to copy them out (like `fusefatx -r`). Read-only: can't be used with `--rw` |
 | `--letter X:` | Windows: the drive letter. Without it a free letter is taken, counting down from Z |
 | `--folder PATH` | Linux and macOS: where to mount. Without it, a folder named after the partition inside `freeXplorer-rs` in your home folder |
 | `--hold SECONDS` | unmount by itself after this long. Can't be used with `--background` |
@@ -384,6 +397,10 @@ FUSE 3 on Linux and macFUSE on macOS. Read-only unless `--rw`.
 | `--log FILE` | with `--background`, keep what the background copy prints in `FILE` |
 
 `--daemon` is an alias of `--background`.
+
+With `--deleted` the deleted entries are looked for once, when mounting. Those that can still be read show up; one whose name is
+used by something else in the folder has ` (deleted)` before the extension. Showing up doesn't guarantee the content is whole:
+`recover` says how sure it is of each one (**intact**, **scattered**, **contested**) and also looks through stray clusters.
 
 Without `--background` the command stays in the foreground until Enter or Ctrl+C, and also ends when the drive is
 unmounted from outside. Unmount before you unplug the drive.
@@ -415,7 +432,7 @@ left, and still writes the document).
 | command | fields |
 |---|---|
 | `list --json` | `elevated`, `scanned`, `disks[]`: `target`, `path`, `model`, `bus`, `removable`, `size_bytes`, `sector_size`, `physical_sector_size`, `system_disk`, `mounted_file_systems`, `kind`, `error` |
-| `info <target> --json` | `target`, `sector_size`, `physical_sector_size`, `kind`, `visible_bytes`, `security_sector`, `volumes_found` (with `--find-volumes`), `partitions[]`: `id`, `name`, `offset`, `size_bytes`, `state`, `format`, `cluster_bytes`, `fat_bits`, `label`, `used_bytes` and `total_bytes` (with `--usage`), `error` |
+| `info <target> --json` | `target`, `sector_size`, `physical_sector_size`, `kind`, `visible_bytes`, `security_sector`, `security` (`model`, `firmware`, `serial`, `sectors`, `claimed_bytes`), `usb` (`configured_by`, `certificate_size`, `device_id`, `data_bytes`, `read_speed_kb_s`, `write_speed_kb_s`), `volumes_found` (with `--find-volumes`), `partitions[]`: `id`, `name`, `offset`, `size_bytes`, `state`, `format`, `cluster_bytes`, `fat_bits`, `label`, `used_bytes` and `total_bytes` (with `--usage`), `error` |
 | `fsck <target> --json` | `partition`, `result`, `errors`, `warnings`, `directories`, `files`, `file_bytes`, `used_clusters`, `issues[]`: `severity`, `message`; and `repair` |
 | `diff list <target> --diff FILE --json` | `changes_file`, `partition`, `made_for`, `connected_differently`, `applied_blocks`, `total_blocks`, `changes[]`: `change`, `path`, `folder`, `size_bytes`; `changed_blocks`, `changed_bytes` |
 

@@ -10,14 +10,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 
 use fx_core::Error;
-use fx_core::backup::{self, BackupOptions, RestoreOptions};
+use fx_core::backup::{self, BackupOptions, MAX_UNREADABLE_RUN, RestoreOptions};
 use fx_core::changes::{self, ApplyRequest, ApplyStep, ChangeKind, Pending, Touched};
 use fx_core::copy::{Cancel, Progress};
 use fx_core::device::{Device, FileDevice};
-use fx_core::fatx::{self, FatxVolume, FormatOptions, NodeId};
+use fx_core::fatx::{self, FatxVolume, FormatOptions, NodeId, Proposal, Repairs};
 use fx_core::overlay::{DriveIdentity, OverlayDevice};
 use fx_core::size;
-use fx_core::transfer::{self, Observer, Problem, ReadIssues, Transfer};
+use fx_core::transfer::{self, Observer, Problem, ReadIssues, Transfer, bad_read_manifest_path, write_read_manifest};
 use fx_core::usb::UsbDataDevice;
 use fx_core::xbox360::formatter::{self, HddFormatOptions};
 use fx_core::xbox360::scanner::{self, DetectedPartition, DriveKind};
@@ -57,6 +57,19 @@ pub enum Msg {
     Text {
         title: String,
         text: String,
+    },
+    /// What a check found. `repairable` is whether there is anything to go through.
+    Checked {
+        key: String,
+        part_id: String,
+        title: String,
+        text: String,
+        repairable: bool,
+    },
+    /// A repair asks about one fix, and waits for the answer.
+    Ask {
+        proposal: Box<Proposal>,
+        reply: Sender<Answer>,
     },
     Error(String),
     Reload(String),
@@ -132,7 +145,7 @@ pub fn open(source: &SourceRow, writable: bool) -> Result<Device, String> {
     match source.kind {
         SourceKind::Disk => {
             let disk = source.disk.as_ref().ok_or("that disk is gone")?;
-            fx_platform::open_disk(disk, writable).map_err(describe)
+            fx_platform::open_disk_asking(disk, writable).map_err(describe)
         }
         SourceKind::Image => {
             let path = source.image.as_ref().ok_or("that file is gone")?;
@@ -211,6 +224,7 @@ pub fn open_with_changes(
 
 pub fn list_disks(r: &Reporter) {
     r.progress(0.0, Some("Looking for drives...".into()));
+    fx_platform::forget_opened_disks();
     let disks = fx_platform::list_disks();
     r.log(if disks.is_empty() {
         "No physical disks found.".to_string()
@@ -286,6 +300,12 @@ pub fn mount_one(r: &Reporter, source: SourceRow, part: DetectedPartition, write
     let part_id = part.id().to_string();
     let changes = choices.changes_path();
     let result = (|| -> Result<(fx_mount::Mounted, String), String> {
+        if write && choices.mount_options().show_deleted {
+            return Err(
+                "Deleted files can only be shown on a read-only mount. Untick \"Allow writing when mounting\", or \"Show deleted files\" in Mount options."
+                    .into(),
+            );
+        }
         let device = open_with_changes(r, &source, write, changes.as_deref())?;
         let mut volume = scanner::open_partition(&device, &part, write).map_err(describe)?;
         volume.set_shorten_names(choices.cut_names);
@@ -319,6 +339,12 @@ pub fn mount_one(r: &Reporter, source: SourceRow, part: DetectedPartition, write
         let folder = choices.mount_folder();
         let mounted =
             fx_mount::mount_with(volume, &label, folder.as_deref(), &choices.mount_options()).map_err(describe)?;
+        if let Some((count, notes)) = mounted.deleted() {
+            usage += &format!(", {count} deleted file(s) and folder(s) shown");
+            for note in notes {
+                r.log(note.clone());
+            }
+        }
         Ok((mounted, usage))
     })();
     r.send(Msg::Mounted { key, part_id, result });
@@ -718,11 +744,23 @@ fn report(r: &Reporter, title: &str, summary: String, problems: &[String], alway
     });
 }
 
-/// Copies what is ticked to a folder of this computer. The drive is only read.
-pub fn explorer_copy_out(r: &Reporter, at: Where, paths: Vec<String>, folder: PathBuf, replace: bool) {
+/// A name in `folder` for the list of what couldn't be read that nothing has yet.
+fn free_manifest(folder: &Path) -> PathBuf {
+    let mut path = bad_read_manifest_path(&folder.join("unreadable"));
+    let mut n = 2;
+    while path.exists() {
+        path = bad_read_manifest_path(&folder.join(format!("unreadable ({n})")));
+        n += 1;
+    }
+    path
+}
+
+/// Copies what is ticked to a folder of this computer. The drive is only read. With `tolerate`,
+/// what the drive can't read comes out as zeros and is listed in a file in that folder.
+pub fn explorer_copy_out(r: &Reporter, at: Where, paths: Vec<String>, folder: PathBuf, replace: bool, tolerate: bool) {
     r.progress(0.0, Some("Copying to the computer...".into()));
     let _awake = KeepAwake::new("Copying files from a drive");
-    let result = (|| -> Result<(String, Vec<String>), Failure> {
+    let result = (|| -> Result<(String, Vec<String>, bool), Failure> {
         let existing = at.changes.as_deref().filter(|p| p.exists());
         let device = open_with_changes(r, &at.source, false, existing)?;
         let mut volume = scanner::open_partition(&device, &at.part, false)?;
@@ -736,22 +774,39 @@ pub fn explorer_copy_out(r: &Reporter, at: Where, paths: Vec<String>, folder: Pa
             nodes.push(node);
         }
         let mut watch = Watch::new(r, "Copying to the computer", total);
-        let mut issues = ReadIssues::new(0);
+        let mut issues = ReadIssues::new(if tolerate { MAX_UNREADABLE_RUN } else { 0 });
         let mut copy = Transfer::new(&mut watch, r.cancel.clone());
+        let mut outcome = Ok(());
         for node in nodes {
             let name = volume.info(node).name;
-            copy.copy_out(&mut volume, node, &folder.join(name), replace, false, &mut issues)?;
+            outcome = copy.copy_out(&mut volume, node, &folder.join(name), replace, tolerate, &mut issues);
+            if outcome.is_err() {
+                break;
+            }
         }
         let (files, bytes) = (copy.files, copy.bytes);
-        let summary = format!(
+        let mut summary = format!(
             "{files} file(s) copied to {} ({}).",
             folder.display(),
             size::format(bytes)
         );
-        Ok((summary, watch.problems))
+        // the list is written even when the copy stopped, it says what is wrong with what is there
+        if !issues.list.is_empty() {
+            let manifest = free_manifest(&folder);
+            write_read_manifest(&manifest, &issues.list)?;
+            summary.push_str(&format!(
+                "\n\nWARNING: {} part(s) couldn't be read and are zeros in the copy. They are listed in {}.",
+                issues.list.len(),
+                manifest.display()
+            ));
+            r.log(format!("Unreadable parts are listed in {}.", manifest.display()));
+        }
+        let incomplete = !issues.list.is_empty();
+        outcome?;
+        Ok((summary, watch.problems, incomplete))
     })();
     match result {
-        Ok((summary, problems)) => report(r, "Copied to the computer", summary, &problems, false),
+        Ok((summary, problems, incomplete)) => report(r, "Copied to the computer", summary, &problems, incomplete),
         Err(Failure::Stopped) => r.send(Msg::Status(
             "Stopped. The files copied before are in the folder.".into(),
         )),
@@ -863,6 +918,210 @@ pub fn explorer_delete(r: &Reporter, at: Where, paths: Vec<String>) {
     send_listing(r, &at);
 }
 
+/// Makes a folder in the folder shown.
+pub fn explorer_new_folder(r: &Reporter, at: Where, name: String) {
+    r.progress(0.0, Some(format!("Making {name}...")));
+    let result = (|| -> Result<(), Failure> {
+        let (device, mut volume) = open_for_writing(r, &at)?;
+        let folder = folder_of(&mut volume, &at.path)?;
+        volume.create_directory(folder, &name)?;
+        volume.flush()?;
+        drop(volume);
+        device.flush().map_err(|e| Failure::Said(e.to_string()))
+    })();
+    finished(r, &at, format!("Made the folder {name} in {}.", at.path), result);
+}
+
+/// Gives something in the folder shown another name. Nothing is ever replaced by this.
+pub fn explorer_rename(r: &Reporter, at: Where, old: String, new: String) {
+    r.progress(0.0, Some(format!("Renaming {old}...")));
+    let result = (|| -> Result<(), Failure> {
+        let (device, mut volume) = open_for_writing(r, &at)?;
+        let folder = folder_of(&mut volume, &at.path)?;
+        let node = volume
+            .find_child(folder, &old)?
+            .ok_or_else(|| Failure::Said(format!("{old} isn't there any more.")))?;
+        volume.rename(node, folder, &new, false)?;
+        volume.flush()?;
+        drop(volume);
+        device.flush().map_err(|e| Failure::Said(e.to_string()))
+    })();
+    finished(r, &at, format!("Renamed {old} to {new}."), result);
+}
+
+/// Moves what was ticked elsewhere into the folder shown. What can't be moved stays where it is
+/// and is listed.
+pub fn explorer_move(r: &Reporter, at: Where, paths: Vec<String>, replace: bool) {
+    r.progress(0.0, Some(format!("Moving to {}...", at.path)));
+    let _awake = KeepAwake::new("Moving files on a drive");
+    let result = (|| -> Result<(usize, Vec<String>), Failure> {
+        let (device, mut volume) = open_for_writing(r, &at)?;
+        let folder = folder_of(&mut volume, &at.path)?;
+        let (mut moved, mut problems) = (0, Vec::new());
+        for (i, path) in paths.iter().enumerate() {
+            match volume.find(path)? {
+                Some(node) => {
+                    let name = volume.info(node).name;
+                    match volume.rename(node, folder, &name, replace) {
+                        Ok(()) => moved += 1,
+                        Err(err) => problems.push(format!("{path}: {err}")),
+                    }
+                }
+                None => problems.push(format!("{path}: isn't there any more")),
+            }
+            r.progress((i + 1) as f64 / paths.len() as f64, None);
+        }
+        volume.flush()?;
+        drop(volume);
+        device.flush().map_err(|e| Failure::Said(e.to_string()))?;
+        Ok((moved, problems))
+    })();
+    match result {
+        Ok((moved, problems)) => report(
+            r,
+            "Moved",
+            format!("{moved} item(s) moved to {}.", at.path),
+            &problems,
+            false,
+        ),
+        Err(Failure::Stopped) => r.send(Msg::Status("Stopped.".into())),
+        Err(Failure::Said(err)) => r.send(Msg::Error(err)),
+    }
+    send_listing(r, &at);
+}
+
+/// The end of a small change in the explorer: say it, or why not, and read the folder again.
+fn finished(r: &Reporter, at: &Where, done: String, result: Result<(), Failure>) {
+    match result {
+        Ok(()) => report(r, "Done", done, &[], false),
+        Err(Failure::Stopped) => r.send(Msg::Status("Stopped.".into())),
+        Err(Failure::Said(err)) => r.send(Msg::Error(err)),
+    }
+    send_listing(r, at);
+}
+
+// ---- repairing ----
+
+/// The answers to the question about one fix.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answer {
+    Yes,
+    No,
+    /// From here on, yes to what loses nothing and no to the rest, without asking.
+    Safe,
+    /// No to this and to everything after it.
+    Stop,
+}
+
+/// Goes through what a check finds wrong, asking about each fix like `fsck --fix` does. Each
+/// question is sent to the window and waited for. A window that goes away without answering
+/// counts as `Stop`.
+pub fn repair(r: &Reporter, source: SourceRow, part: DetectedPartition, changes: Option<PathBuf>) {
+    r.progress(0.0, Some(format!("Checking {} before repairing...", part.name())));
+    let _awake = KeepAwake::new("Repairing a volume");
+    let result = (|| -> Result<String, Failure> {
+        let device = open_with_changes(r, &source, true, changes.as_deref())?;
+        let mut volume = scanner::open_partition(&device, &part, true)?;
+        volume.scan_free_space(|_| {})?;
+        let mut from_here_on = None;
+        let repairs = volume.repair(
+            |proposal| {
+                let answer = from_here_on.unwrap_or_else(|| {
+                    let (reply, answer) = std::sync::mpsc::channel();
+                    r.send(Msg::Ask {
+                        proposal: Box::new(proposal.clone()),
+                        reply,
+                    });
+                    answer.recv().unwrap_or(Answer::Stop)
+                });
+                match answer {
+                    Answer::Yes => true,
+                    Answer::No => false,
+                    Answer::Safe => {
+                        from_here_on = Some(Answer::Safe);
+                        // the other ways out of a problem are only taken when asked for
+                        proposal.safe && !proposal.alternative
+                    }
+                    Answer::Stop => {
+                        from_here_on = Some(Answer::Stop);
+                        false
+                    }
+                }
+            },
+            |status| r.progress(0.5, Some(status.to_string())),
+        )?;
+        volume.flush()?;
+        drop(volume);
+        device.flush().map_err(|e| Failure::Said(e.to_string()))?;
+        let mut text = repair_summary(&repairs);
+        if let Some(path) = &changes {
+            text = format!(
+                "Try-out mode: the repairs are in {} and the drive isn't touched.\n\n{text}",
+                path.display()
+            );
+        }
+        Ok(text)
+    })();
+    match result {
+        Ok(text) => {
+            r.send(Msg::Status(format!("Finished repairing {}.", part.name())));
+            r.log(format!("Repaired {}.", part.name()));
+            r.send(Msg::Text {
+                title: format!("Repair of {}", part.name()),
+                text,
+            });
+            r.send(Msg::Reload(source.key));
+        }
+        Err(Failure::Stopped) => r.send(Msg::Status("Stopped.".into())),
+        Err(Failure::Said(err)) => r.send(Msg::Error(err)),
+    }
+}
+
+/// What a repair did, in the words the command line uses.
+fn repair_summary(repairs: &Repairs) -> String {
+    let mut text = if repairs.fixed == 0 && repairs.declined == 0 && repairs.notes.is_empty() {
+        "Nothing was found that can be repaired.\n".to_string()
+    } else {
+        format!(
+            "Problems put right: {}. Left as they were: {}.\n",
+            repairs.fixed, repairs.declined
+        )
+    };
+    if let Some(folder) = &repairs.moved_to
+        && repairs.moved_files > 0
+    {
+        text += &format!(
+            "Leaked clusters moved: {}, as {} file(s) in {folder}.\n",
+            repairs.moved_clusters, repairs.moved_files
+        );
+    }
+    if !repairs.taken_out.is_empty() {
+        text += "Folders that couldn't be read and were taken out:\n";
+        for taken in &repairs.taken_out {
+            text += &format!("  {}\n", taken.path);
+        }
+        if let Some(note) = &repairs.note {
+            text += &format!("What they held is in files next to a note that says which was which: {note}\n");
+        }
+    }
+    if repairs.freed_clusters > 0 {
+        text += &format!("Clusters released: {}.\n", repairs.freed_clusters);
+    }
+    for note in &repairs.notes {
+        text += &format!("Note: {note}\n");
+    }
+    let after = &repairs.after;
+    text += &format!(
+        "\nChecked again: {} error(s), {} warning(s).\n",
+        after.errors(),
+        after.warnings()
+    );
+    if after.errors() > 0 {
+        text += "The volume still has damage. Copy your files off before doing anything else to it.\n";
+    }
+    text
+}
+
 // ---- checking and formatting ----
 
 pub fn check(r: &Reporter, source: SourceRow, part: DetectedPartition, changes: Option<PathBuf>) {
@@ -870,7 +1129,7 @@ pub fn check(r: &Reporter, source: SourceRow, part: DetectedPartition, changes: 
     // in try-out mode, what is checked includes the changes made so far, if there are any
     let changes = changes.filter(|p| p.exists());
     // a mounted volume is being modified through its own copy of the directory tree, so check it read-only
-    let result = (|| -> Result<String, String> {
+    let result = (|| -> Result<(String, bool), String> {
         let device = open_with_changes(r, &source, false, changes.as_deref())?;
         let mut volume = scanner::open_partition(&device, &part, false).map_err(describe)?;
         let report = volume.check(false, |_| {}).map_err(describe)?;
@@ -878,13 +1137,16 @@ pub fn check(r: &Reporter, source: SourceRow, part: DetectedPartition, changes: 
         if let Some(path) = &changes {
             text = format!("This includes the changes kept in {}.\n\n{text}", path.display());
         }
-        Ok(text)
+        Ok((text, report.errors() + report.warnings() > 0))
     })();
     match result {
-        Ok(text) => {
-            r.send(Msg::Text {
+        Ok((text, repairable)) => {
+            r.send(Msg::Checked {
+                key: source.key.clone(),
+                part_id: part.id().to_string(),
                 title: format!("Check of {}", part.name()),
                 text,
+                repairable,
             });
             r.send(Msg::Status(format!("Checked {}.", part.name())));
             r.log(format!("Checked {}.", part.name()));
@@ -933,7 +1195,7 @@ pub fn backup(r: &Reporter, source: SourceRow, disk: DiskInfo, request: BackupRe
     r.progress(0.0, Some(format!("Backing up {}...", source.title)));
     let _awake = KeepAwake::new("Backing up a drive");
     let result = (|| -> Result<backup::BackupResult, Error> {
-        let device = fx_platform::open_disk(&disk, false)?;
+        let device = fx_platform::open_disk_asking(&disk, false)?;
         backup::create(
             device.as_ref(),
             &request.path,
@@ -1021,7 +1283,7 @@ pub fn prepare_restore(r: &Reporter, backup: Option<PathBuf>, in_use: std::colle
     let mut sectors: HashMap<String, SecuritySector> = HashMap::new();
     // A drive that won't be read just has no answer.
     for disk in disks.iter().filter(|d| !d.is_system && !d.has_volumes) {
-        if let Ok(device) = fx_platform::open_disk(disk, false)
+        if let Ok(device) = fx_platform::open_disk_quietly(disk)
             && let Ok(Some(sector)) = security::read(device.as_ref())
         {
             sectors.insert(disk.id.clone(), sector);
@@ -1045,7 +1307,7 @@ pub fn restore(r: &Reporter, request: RestoreRequest, loaded_key: Option<String>
     let result = (|| -> Result<backup::RestoreResult, String> {
         // the drive in the slot could have changed since the window looked at it
         safety::check_write(&request.target, false)?;
-        let target = fx_platform::open_disk(&request.target, true).map_err(describe)?;
+        let target = fx_platform::open_disk_asking(&request.target, true).map_err(describe)?;
         if request.keep_header {
             let image = FileDevice::open(&request.backup, false).map_err(describe)?;
             if let Some(problem) = security::keep_problem_for(&image, target.as_ref()).map_err(describe)? {
@@ -1171,7 +1433,7 @@ impl ReportText for fx_core::fatx::FsckReport {
             text += if self.errors() > 0 {
                 "There is real damage. Copy your files somewhere safe before changing anything.\n"
             } else {
-                "Nothing is lost, there is just some unused space that the command line tool can recover or release (fsck --fix).\n"
+                "Nothing is lost, there is just some unused space or a detail that Repair... can put right.\n"
             };
         }
         text
@@ -1667,7 +1929,14 @@ mod tests {
         // copy it back out
         let back = dir.path().join("back");
         std::fs::create_dir(&back).unwrap();
-        explorer_copy_out(&reporter, at("\\", None), vec!["\\saves".into()], back.clone(), false);
+        explorer_copy_out(
+            &reporter,
+            at("\\", None),
+            vec!["\\saves".into()],
+            back.clone(),
+            false,
+            false,
+        );
         assert!(hear(&rx).errors.is_empty());
         assert_eq!(std::fs::read(back.join("saves").join("game.sav")).unwrap(), data);
 
@@ -1685,6 +1954,99 @@ mod tests {
         // and for real
         explorer_delete(&reporter, at("\\", None), vec!["\\saves".into()]);
         assert!(hear(&rx).names.is_empty());
+        assert_eq!(cli(&["fsck", s(&image)]).code, 0);
+    }
+
+    #[test]
+    fn the_explorer_makes_folders_renames_and_moves() {
+        let dir = tempfile::tempdir().unwrap();
+        let image = dir.path().join("drive.img");
+        assert_eq!(cli(&["new-image", s(&image), "--size", "64M", "--partition"]).code, 0);
+        let note = dir.path().join("note.txt");
+        std::fs::write(&note, b"hello").unwrap();
+        assert_eq!(cli(&["put", s(&image), s(&note), "\\note.txt"]).code, 0);
+        let source = SourceRow::from_image(&image);
+        let device = open(&source, false).unwrap();
+        let part = scanner::scan(device.as_ref()).unwrap().partitions[0].clone();
+        drop(device);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let reporter = Reporter::new(tx, eframe::egui::Context::default(), Cancel::new());
+        let at = |path: &str| Where {
+            source: source.clone(),
+            part: part.clone(),
+            changes: None,
+            path: path.into(),
+        };
+
+        explorer_new_folder(&reporter, at("\\"), "Saves".into());
+        let heard = hear(&rx);
+        assert!(heard.errors.is_empty(), "{:?}", heard.errors);
+        assert_eq!(heard.names, ["Saves", "note.txt"]);
+        // the same name twice is refused
+        explorer_new_folder(&reporter, at("\\"), "saves".into());
+        assert!(!hear(&rx).errors.is_empty());
+
+        explorer_rename(&reporter, at("\\"), "note.txt".into(), "Note.txt".into());
+        assert_eq!(hear(&rx).names, ["Saves", "Note.txt"]);
+        explorer_rename(&reporter, at("\\"), "Note.txt".into(), "Saves".into());
+        assert!(!hear(&rx).errors.is_empty(), "nothing is replaced by renaming");
+
+        explorer_move(&reporter, at("\\Saves"), vec!["\\Note.txt".into()], false);
+        let heard = hear(&rx);
+        assert!(heard.errors.is_empty(), "{:?}", heard.errors);
+        assert_eq!(heard.names, ["Note.txt"]);
+        explore(&reporter, at("\\"));
+        assert_eq!(hear(&rx).names, ["Saves"]);
+        // a folder can't go into itself, which is said and not fatal
+        explorer_move(&reporter, at("\\Saves"), vec!["\\Saves".into()], false);
+        let heard = hear(&rx);
+        assert!(heard.text.contains("into itself"), "{}", heard.text);
+        assert_eq!(cli(&["fsck", s(&image)]).code, 0);
+    }
+
+    #[test]
+    fn a_repair_asks_and_does_what_is_answered() {
+        let dir = tempfile::tempdir().unwrap();
+        let image = dir.path().join("drive.img");
+        assert_eq!(cli(&["new-image", s(&image), "--size", "64M", "--partition"]).code, 0);
+        let lost = dir.path().join("lost.bin");
+        std::fs::write(&lost, vec![7u8; 100_000]).unwrap();
+        assert_eq!(cli(&["put", s(&image), s(&lost), "\\lost.bin"]).code, 0);
+        // the entry is marked deleted and its clusters stay taken: nobody owns them
+        let mut bytes = std::fs::read(&image).unwrap();
+        let at = bytes.windows(8).position(|w| w == b"lost.bin").unwrap();
+        bytes[at - 2] = 0xE5;
+        std::fs::write(&image, &bytes).unwrap();
+
+        let source = SourceRow::from_image(&image);
+        let device = open(&source, false).unwrap();
+        let part = scanner::scan(device.as_ref()).unwrap().partitions[0].clone();
+        drop(device);
+
+        for (answer, changed) in [(Answer::Stop, false), (Answer::Safe, true)] {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let reporter = Reporter::new(tx, eframe::egui::Context::default(), Cancel::new());
+            let (source, part) = (source.clone(), part.clone());
+            let job = std::thread::spawn(move || repair(&reporter, source, part, None));
+            let mut asked = 0;
+            let mut text = String::new();
+            for msg in rx.iter() {
+                match msg {
+                    Msg::Ask { reply, .. } => {
+                        asked += 1;
+                        reply.send(answer).unwrap();
+                    }
+                    Msg::Text { text: shown, .. } => text = shown,
+                    Msg::Error(err) => panic!("{err}"),
+                    _ => {}
+                }
+            }
+            job.join().unwrap();
+            // after "stop" or "all the safe ones" nothing more is asked
+            assert_eq!(asked, 1, "{text}");
+            assert_eq!(std::fs::read(&image).unwrap() != bytes, changed, "{text}");
+            assert!(text.contains("Checked again: 0 error(s)"), "{text}");
+        }
         assert_eq!(cli(&["fsck", s(&image)]).code, 0);
     }
 
