@@ -1190,7 +1190,7 @@ dependencies = [
 
 [[package]]
 name = "freexplorer-rs"
-version = "1.0.0-rc.2"
+version = "1.0.0-rc.3"
 dependencies = [
  "ctrlc",
  "fx_core",
@@ -1204,7 +1204,7 @@ dependencies = [
 
 [[package]]
 name = "freexplorer-rs-gui"
-version = "1.0.0-rc.2"
+version = "1.0.0-rc.3"
 dependencies = [
  "eframe",
  "egui_extras",
@@ -1297,7 +1297,7 @@ dependencies = [
 
 [[package]]
 name = "fx_core"
-version = "1.0.0-rc.2"
+version = "1.0.0-rc.3"
 dependencies = [
  "getrandom",
  "jiff",
@@ -1311,7 +1311,7 @@ dependencies = [
 
 [[package]]
 name = "fx_mount"
-version = "1.0.0-rc.2"
+version = "1.0.0-rc.3"
 dependencies = [
  "fuser",
  "fx_core",
@@ -1326,7 +1326,7 @@ dependencies = [
 
 [[package]]
 name = "fx_platform"
-version = "1.0.0-rc.2"
+version = "1.0.0-rc.3"
 dependencies = [
  "fx_core",
  "plist",

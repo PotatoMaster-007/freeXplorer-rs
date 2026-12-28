@@ -13,8 +13,10 @@ use fuser::{
     LockOwner, OpenAccMode, OpenFlags, RenameFlags, ReplyAttr, ReplyCreate, ReplyData, ReplyDirectory, ReplyEmpty,
     ReplyEntry, ReplyOpen, ReplyStatfs, ReplyWrite, Request, TimeOrNow, WriteFlags,
 };
-use fx_core::fatx::{Attributes, FatxVolume, NodeId, NodeInfo, name, time};
+use fx_core::fatx::{Attributes, DeletedEntry, FatxVolume, FindOptions, NodeId, NodeInfo, name, time};
 use fx_core::{Error, ErrorKind};
+
+use crate::deleted::{DeletedView, FIRST_DELETED_INO};
 
 /// How long the kernel may remember what it was told. Nothing else writes to the volume, so a bit.
 const TTL: Duration = Duration::from_secs(1);
@@ -29,6 +31,13 @@ pub struct FatxFuse {
     uid: u32,
     gid: u32,
     mask: u32,
+    /// What was deleted, when the mount shows it. Empty otherwise.
+    deleted: DeletedView,
+}
+
+/// Looks for what was deleted, numbering the real folders the way the mount does.
+pub fn deleted_view(volume: &mut FatxVolume, how: FindOptions) -> fx_core::Result<DeletedView> {
+    DeletedView::build(volume, how, |id| ino_of(id).0)
 }
 
 /// The permission bits shown for a folder or a file. FATX has none of its own, so these are only
@@ -55,6 +64,43 @@ impl FatxFuse {
             uid,
             gid,
             mask,
+            deleted: DeletedView::default(),
+        }
+    }
+
+    pub fn show_deleted(&mut self, view: DeletedView) {
+        self.deleted = view;
+    }
+
+    /// The attributes of a deleted entry: always read-only.
+    fn deleted_attr(&self, ino: u64, entry: &DeletedEntry) -> FileAttr {
+        let size = if entry.is_folder { 0 } else { entry.size };
+        let cluster = self.cluster_size as u64;
+        let when = to_system_time(entry.modified);
+        FileAttr {
+            ino: INodeNo(ino),
+            size,
+            blocks: size.div_ceil(cluster) * cluster / 512,
+            atime: when,
+            mtime: when,
+            ctime: when,
+            crtime: when,
+            kind: kind_of(entry.is_folder),
+            perm: permissions(entry.is_folder, true, self.mask),
+            nlink: if entry.is_folder { 2 } else { 1 },
+            uid: self.uid,
+            gid: self.gid,
+            rdev: 0,
+            blksize: self.cluster_size,
+            flags: 0,
+        }
+    }
+
+    /// A name that nothing that is there has, but something that was deleted does.
+    fn lookup_deleted(&self, parent: INodeNo, leaf: &str, reply: ReplyEntry) {
+        match self.deleted.child(parent.0, leaf) {
+            Some((ino, entry)) => reply.entry(&TTL, &self.deleted_attr(ino, entry), Generation(0)),
+            None => reply.error(Errno::ENOENT),
         }
     }
 
@@ -94,6 +140,14 @@ impl FatxFuse {
 
 fn ino_of(id: NodeId) -> INodeNo {
     INodeNo(id.index() as u64 + 1)
+}
+
+fn kind_of(is_directory: bool) -> FileType {
+    if is_directory {
+        FileType::Directory
+    } else {
+        FileType::RegularFile
+    }
 }
 
 fn node(vol: &FatxVolume, ino: INodeNo) -> Option<NodeId> {
@@ -140,18 +194,24 @@ impl Filesystem for FatxFuse {
         let Some(leaf) = leaf.to_str() else {
             return reply.error(Errno::ENOENT);
         };
+        if parent.0 >= FIRST_DELETED_INO {
+            return self.lookup_deleted(parent, leaf, reply);
+        }
         let mut vol = self.lock();
         let Some(dir) = node(&vol, parent) else {
             return reply.error(Errno::ENOENT);
         };
         match vol.find_child(dir, leaf) {
             Ok(Some(id)) => reply.entry(&TTL, &self.attr(&vol.info(id)), Generation(0)),
-            Ok(None) => reply.error(Errno::ENOENT),
+            Ok(None) => self.lookup_deleted(parent, leaf, reply),
             Err(err) => reply.error(errno(&err)),
         }
     }
 
     fn getattr(&self, _req: &Request, ino: INodeNo, _fh: Option<FileHandle>, reply: ReplyAttr) {
+        if let Some(entry) = self.deleted.get(ino.0) {
+            return reply.attr(&TTL, &self.deleted_attr(ino.0, entry));
+        }
         let vol = self.lock();
         match node(&vol, ino) {
             Some(id) => reply.attr(&TTL, &self.attr(&vol.info(id))),
@@ -177,6 +237,9 @@ impl Filesystem for FatxFuse {
         _flags: Option<BsdFileFlags>,
         reply: ReplyAttr,
     ) {
+        if self.deleted.get(ino.0).is_some() {
+            return reply.error(Errno::EROFS);
+        }
         let mut vol = self.lock();
         let Some(id) = node(&vol, ino) else {
             return reply.error(Errno::ENOENT);
@@ -279,6 +342,15 @@ impl Filesystem for FatxFuse {
     }
 
     fn open(&self, _req: &Request, ino: INodeNo, flags: OpenFlags, reply: ReplyOpen) {
+        if let Some(entry) = self.deleted.get(ino.0) {
+            return if entry.is_folder {
+                reply.error(Errno::EISDIR)
+            } else if flags.acc_mode() != OpenAccMode::O_RDONLY {
+                reply.error(Errno::EROFS)
+            } else {
+                reply.opened(FileHandle(0), FopenFlags::empty())
+            };
+        }
         let vol = self.lock();
         let Some(id) = node(&vol, ino) else {
             return reply.error(Errno::ENOENT);
@@ -308,6 +380,13 @@ impl Filesystem for FatxFuse {
         reply: ReplyData,
     ) {
         let mut vol = self.lock();
+        if let Some(entry) = self.deleted.get(ino.0) {
+            let mut buffer = vec![0u8; size as usize];
+            return match vol.read_deleted_at(entry, offset, &mut buffer) {
+                Ok(n) => reply.data(&buffer[..n]),
+                Err(err) => reply.error(errno(&err)),
+            };
+        }
         let Some(id) = node(&vol, ino) else {
             return reply.error(Errno::ENOENT);
         };
@@ -368,6 +447,13 @@ impl Filesystem for FatxFuse {
     }
 
     fn opendir(&self, _req: &Request, ino: INodeNo, _flags: OpenFlags, reply: ReplyOpen) {
+        if let Some(entry) = self.deleted.get(ino.0) {
+            return if entry.is_folder {
+                reply.opened(FileHandle(0), FopenFlags::empty())
+            } else {
+                reply.error(Errno::ENOTDIR)
+            };
+        }
         let vol = self.lock();
         match node(&vol, ino) {
             Some(id) if vol.info(id).is_directory => reply.opened(FileHandle(0), FopenFlags::empty()),
@@ -378,25 +464,30 @@ impl Filesystem for FatxFuse {
 
     fn readdir(&self, _req: &Request, ino: INodeNo, _fh: FileHandle, offset: u64, mut reply: ReplyDirectory) {
         let mut vol = self.lock();
-        let Some(id) = node(&vol, ino) else {
-            return reply.error(Errno::ENOENT);
-        };
-        let children = match vol.children(id) {
-            Ok(children) => children,
-            Err(err) => return reply.error(errno(&err)),
-        };
-        let parent = vol.parent_of(id).unwrap_or(id);
-        let mut entries = vec![
-            (ino_of(id), FileType::Directory, ".".to_string()),
-            (ino_of(parent), FileType::Directory, "..".to_string()),
-        ];
-        for child in children {
-            let kind = if child.is_directory {
-                FileType::Directory
-            } else {
-                FileType::RegularFile
+        let (parent, live) = if let Some(entry) = self.deleted.get(ino.0) {
+            if !entry.is_folder {
+                return reply.error(Errno::ENOTDIR);
+            }
+            (INodeNo(self.deleted.parent_of(ino.0).unwrap_or(1)), Vec::new())
+        } else {
+            let Some(id) = node(&vol, ino) else {
+                return reply.error(Errno::ENOENT);
             };
-            entries.push((ino_of(child.id), kind, child.name));
+            let children = match vol.children(id) {
+                Ok(children) => children,
+                Err(err) => return reply.error(errno(&err)),
+            };
+            (ino_of(vol.parent_of(id).unwrap_or(id)), children)
+        };
+        let mut entries = vec![
+            (ino, FileType::Directory, ".".to_string()),
+            (parent, FileType::Directory, "..".to_string()),
+        ];
+        for child in live {
+            entries.push((ino_of(child.id), kind_of(child.is_directory), child.name));
+        }
+        for (deleted, name, entry) in self.deleted.children(ino.0) {
+            entries.push((INodeNo(deleted), kind_of(entry.is_folder), name.to_string()));
         }
         // the offset a listing resumes from is the number of entries already handed out
         for (index, (entry_ino, kind, entry_name)) in entries.into_iter().enumerate().skip(offset as usize) {
@@ -461,6 +552,13 @@ impl Filesystem for FatxFuse {
     }
 
     fn access(&self, _req: &Request, ino: INodeNo, mask: AccessFlags, reply: ReplyEmpty) {
+        if self.deleted.get(ino.0).is_some() {
+            return if mask.contains(AccessFlags::W_OK) {
+                reply.error(Errno::EROFS)
+            } else {
+                reply.ok()
+            };
+        }
         let vol = self.lock();
         let Some(id) = node(&vol, ino) else {
             return reply.error(Errno::ENOENT);

@@ -14,12 +14,12 @@ or that folder). The files \fBData0000\fR, \fBData0001\fR and so on in it are re
 drive. It can't be formatted here or have a backup restored onto it. \fBinfo --find-volumes\fR reads
 all of a drive and says where every volume is.
 Physical disks need root (or an administrator prompt). The partitions of a console drive are called
-\fBcontent\fR, \fBcompat\fR, \fBsysext\fR and \fBsysext2\fR (\fBsyscache\fR and \fBgamecache\fR are listed too, but they aren't FATX on a hard
-drive), and the short names of fatx work as well: \fBx2\fR, \fBx1\fR, \fBse1\fR, \fBse2\fR, \fBsc\fR, \fBgc\fR and \fBxdv\fR. A memory unit has \fBsyscache\fR and \fBcontent\fR, and a devkit drive has
+\fBcontent\fR, \fBcompat\fR, \fBsysext\fR and \fBsysext2\fR (\fBsyscache\fR and \fBgamecache\fR are listed too; on a hard drive they can only be read, and only
+when something formatted them as FATX), and the short names of fatx work as well: \fBx2\fR, \fBx1\fR, \fBse1\fR, \fBse2\fR, \fBsc\fR, \fBgc\fR and \fBxdv\fR. A memory unit has \fBsyscache\fR and \fBcontent\fR, and a devkit drive has
 \fBdashboard\fR (\fBxdv\fR) and \fBcontent\fR. Everything is read-only unless the command
 changes things.
 .PP
-The same operations are in the window, \fBfreexplorer-rs-gui\fR(1), except repairing with \fBfsck --fix\fR, \fBrecover\fR and
+The same operations are in the window, \fBfreexplorer-rs-gui\fR(1), except repairing with \fBfsck --fix\fR and
 \fBget\fR and \fBput\fR as commands. Reviewing, applying and discarding try-out
 changes, and making a backup that keeps going past unreadable parts, are in both.
 .SH PERMISSIONS
@@ -38,25 +38,35 @@ normally shows, which is usually an adapter's 4K mode.
 .B info \fItarget\fR [--usage]
 Show the partitions on a drive or image, and for a disk how it is addressed. \fB--usage\fR adds how much of each partition is
 used. \fB--find-volumes\fR reads all of the drive and says where every XTAF or FATX volume is, for a drive that isn't recognised.
+When there are any, it also shows the model, firmware, serial, sectors, logo and signature from a hard drive's security sector (the signature isn't checked), and for a USB
+drive who set it up, its device ID and its speeds.
 .TP
-.B recover \fItarget\fR [partition] [--extract \fIfolder\fR] [--path \fItext\fR] [--only-intact] [--all] [--no-leaked-chains]
-Looks for files and folders that were deleted. It never writes to the drive. A deleted entry keeps its
+.B recover \fItarget\fR [partition] [--extract \fIfolder\fR] [--path \fItext\fR] [--only-intact] [--all] [--by-date] [--leaked-as-free | --no-leaked-chains] [--restore [--uncertain] [--allow-pc-disk]]
+Looks for files and folders that were deleted. Only \fB--restore\fR writes to the drive. A deleted entry keeps its
 name, size and date but not its list of clusters, so that is guessed from the first cluster on, taking
 the free ones one after the other. Each one is called \fBintact\fR (its clusters were free and in one
 run), \fBscattered\fR (clusters in use had to be skipped), \fBcontested\fR (another deleted file's guess has
 some of the same clusters) or \fBlost\fR (nothing to read). \fB--extract\fR copies what can be read to a
 folder of this computer, with a \fBrecovery-report.txt\fR. \fB--path\fR keeps what has the text in its path,
 \fB--all\fR lists what is lost too, and \fB--only-intact\fR leaves out the rest.
+\fB--by-date\fR lets the file changed last keep the clusters two of them want (what fatx does without \fB--nodate\fR),
+\fB--leaked-as-free\fR counts clusters that belong to nothing as free (fatx \fB--nolost\fR) and
+\fB--no-leaked-chains\fR doesn't take in their chains.
+\fB--restore\fR puts the intact ones back where they were, with the deleted folders they are in, and then
+checks the volume. \fB--uncertain\fR puts back the scattered and contested ones too, which may hold
+somebody else's data. Data clusters are not written. It can be tried first with \fB--diff\fR.
 .TP
-.B fsck \fItarget\fR [partition] [--fix [--auto | --yes | --no]]
-Check a partition for damage. \fB--fix\fR asks about each repair before it makes it, and nothing is
+.B fsck \fItarget\fR [partition] [--fix [--auto | --yes | --no] | --no-fat]
+Check a partition for damage. \fB--no-fat\fR (or \fB-f\fR) is for a damaged FAT: only what the folders say is checked, and
+nothing can be fixed with it. \fB--fix\fR asks about each repair before it makes it, and nothing is
 changed that isn't said yes to. It cuts a chain that goes wrong, sets a size to what the chain
 holds, gives a file its own copy of clusters that it shares with another, marks as deleted the entries of a
 folder that have a name length nothing can have (which is what keeps the folder from being read), and moves
 clusters that nothing uses into a \fBlost_found\fR folder as files named \fBFILE000\fR and so on. When marking
 those entries isn't wanted, or a folder has more entries than a console reads, the folder can be ended or taken out
 instead: what it held is moved into \fBlost_found\fR as well, and \fBlost_found/README.txt\fR says which folder it was. Clusters that nothing
-uses are only looked at once no errors are left. \fB--auto\fR answers yes to what loses nothing
+uses are only looked at once no errors are left. On a 360 volume a chain ending in anything but 0xFFFF (or 0xFFFFFFFF) is
+reported as damage, and the proper mark is written in its place. \fB--auto\fR answers yes to what loses nothing
 and leaves the rest. \fB--yes\fR answers yes to every question, except to releasing clusters that
 nothing uses, which it never does. \fB--no\fR answers no to all of them, which shows what would
 be asked. Try a repair with \fB--diff\fR first, or back the drive up.
@@ -101,11 +111,11 @@ it would delete before it deletes any of it, and refuses, deleting nothing, if a
 .B mount \fItarget\fR [partition|all] [options]
 Show a partition as a folder (or a drive letter on Windows). See MOUNT OPTIONS.
 .TP
-.B format \fItarget\fR (--all | --partitions \fIa,b\fR | --whole) [--label \fINAME\fR] [--cluster-size \fI16K\fR] [--content-size \fI100G\fR] [--dry-run] [--yes] [--confirm \fI"disk 3"\fR]
+.B format \fItarget\fR (--all | --partitions \fIa,b\fR | --whole) [--label \fINAME\fR] [--cluster-size \fI16K\fR] [--content-size \fI100G\fR] [--dry-run] [--yes | --no] [--confirm \fI"disk 3"\fR]
 Erase and lay out a console drive: \fB--all\fR every partition, \fB--partitions\fR only those named (\fBcompat\fR redoes just the
 Xbox 1 Compatibility partition), \fB--whole\fR one volume over a whole image (images only), and \fB--dry-run\fR writes nothing.
 It lists what will be erased and asks for confirmation: a disk needs its name typed or \fB--confirm\fR, an image needs
-\fByes\fR typed or \fB--yes\fR. Not for USB drives. It does not take the options in OPTIONS FOR EVERY TARGET.
+\fByes\fR typed or \fB--yes\fR; \fB--no\fR answers no beforehand, so only the plan is shown. Not for USB drives. It does not take the options in OPTIONS FOR EVERY TARGET.
 .TP
 .B new-image \fIfile\fR --size \fI8G\fR [--partition]
 Make an empty image to practise on: a whole drive (at least 5G, and the file only takes the room of what is written) or, with
@@ -114,14 +124,24 @@ Make an empty image to practise on: a whole drive (at least 5G, and the file onl
 .B backup \fItarget\fR \fIfile\fR [--no-verify] [--no-sparse] [--tolerate-read-errors [--max-unreadable \fISIZE\fR]]
 Save the whole drive, every partition, to one file, with a \fB.sha256\fR file next to it. See BACKUPS.
 .TP
+.B rescue \fItarget\fR \fIfile\fR [--map \fIFILE\fR] [--retries \fIN\fR] [--reverse]
+Get what can be got off a failing drive into an image, the way GNU ddrescue does: what reads easily first, then the
+damaged parts sector by sector. The map (\fIfile\fR.map by default) is in ddrescue's format; the same command goes on
+where it stopped. \fB\-\-retries\fR asks for bad sectors N more times, \fB\-\-reverse\fR starts at the end. The drive is
+only read. The image is marked incomplete while anything is missing.
+.TP
 .B restore \fIfile\fR \fItarget\fR [--keep-header] [--no-verify] [--allow-incomplete] [--confirm \fI"disk 3"\fR] [--yes]
 Write a backup onto a drive. See BACKUPS.
 .TP
-.B diff list \fItarget\fR --diff \fIFILE\fR [partition]
+.B diff list \fItarget\fR --diff \fIFILE\fR [partition] [--full]
 Show what the changes kept by \fB--diff\fR would do to the drive. See TRY-OUT CHANGES.
 .TP
 .B diff apply \fItarget\fR \fIFILE\fR \fIbackup\fR [--confirm \fI"disk 3"\fR] [--yes]
 Write those changes to the drive, after a verified backup of it. See TRY-OUT CHANGES.
+.TP
+.B diff undo \fItarget\fR \fIFILE\fR \fIbackup\fR [--confirm \fI"disk 3"\fR] [--yes]
+Undo what was applied: copy back, from the backup made before, only the blocks that were written. Refused if the
+drive was written to since.
 .TP
 .B diff discard \fIFILE\fR [--yes]
 Delete a changes file. See TRY-OUT CHANGES.
@@ -147,14 +167,18 @@ Shorten names longer than 42 characters instead of refusing them. A long name be
 \fB~\fR, six hex digits of a hash of the whole name and its extension, so the same name always gives the same
 result and names that only differ after the cut stay different. The long name keeps working as long as
 \fB\-\-cutname\fR is given.
+.SH OUTPUT FOR SCRIPTS
+\fBlist\fR, \fBinfo\fR, \fBfsck\fR and \fBdiff list\fR take \fB\-\-json\fR and write one JSON document to standard output, with
+sizes and offsets in bytes. Errors still go to standard error and exit statuses are the same. With
+\fBfsck \-\-fix\fR it needs \fB\-\-yes\fR, \fB\-\-no\fR or \fB\-\-auto\fR. The fields are described in docs/CLI.md.
 .SH TRY-OUT CHANGES
 With \fB\-\-diff\fR the drive is never written to, and the changes go in a file. Three commands deal with it
 afterwards.
 .TP
 .B diff list
 Compare the changes with the drive and list what was added (\fB+\fR), changed (\fB~\fR) or removed (\fB\-\fR).
-Every file is read on both sides, which is the only way to be sure of what differs, so a big drive takes a
-while. It can be stopped, and it writes nothing.
+Only files that could differ are read: one that takes up the same places on both sides, none of them
+changed, has the same contents. \fB\-\-full\fR reads every file. It can be stopped, and it writes nothing.
 .TP
 .B diff apply
 Ask for confirmation (a real drive needs its name typed or given with \fB\-\-confirm\fR, an image takes
@@ -206,6 +230,11 @@ the console sees at the same size as the original.
 .TP
 .B \-\-rw
 Allow writing. Mounts are read-only without it.
+.TP
+.B \-\-deleted
+Also show deleted files and folders that can still be read, where they were, to copy them out, like \fBfusefatx \-r\fR
+(Linux and macOS). The mount is read-only, so it can't be used with \fB\-\-rw\fR. \fB\-\-by\-date\fR,
+\fB\-\-leaked\-as\-free\fR and \fB\-\-no\-leaked\-chains\fR go with it, as for \fBrecover\fR.
 .TP
 .BI \-\-folder " PATH"
 Mount on this folder (Linux and macOS). \fB\-\-letter X:\fR is the Windows equivalent.

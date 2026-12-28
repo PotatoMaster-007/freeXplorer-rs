@@ -2,9 +2,99 @@
 
 [English](CHANGES_REVIEW.md) · **Español**
 
-Esta revisión prepara la siguiente candidata del fork, **1.0.0-rc.2**. La etiqueta `v1.0.0-rc.1` ya publicada debe permanecer intacta; por eso esta integración utiliza un número de candidata nuevo.
+Esta revisión prepara la siguiente candidata del fork, **1.0.0-rc.3**. Las etiquetas ya publicadas deben permanecer intactas; por eso esta integración utiliza un número de candidata nuevo.
 
 Esta copia incorpora correcciones y mejoras al código fuente. No significa que se haya certificado el programa para todas las unidades físicas: nada se probó con un disco Xbox 360 real. Sí se ejecutaron, con Rust 1.100 en Linux, `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` y `cargo test --workspace`, y las tres pasan. Está declarado Rust 1.95 como versión mínima porque lo exige egui 0.37.
+
+## Unión del 28 de diciembre de 2026
+
+La versión rc3-extras y los cambios del 27 de diciembre (FAT en USB, fin de cadena y sector de seguridad) se habían hecho por
+separado sobre la misma base. Se unieron sin quitar funciones de ninguna.
+
+- Los cambios de FAT en USB, fin de cadena y sector de seguridad se compilaron por primera vez. Hizo falta pasar `cargo fmt`
+  y corregir tres avisos de Clippy en el SHA-1 de `security.rs` (`as_chunks`), sin cambiar lo que calcula.
+- Con Rust 1.100.1 en Linux x86_64 pasan `cargo fmt --all -- --check` (también en `fuzz/`),
+  `cargo clippy --locked --workspace --all-targets -- -D warnings` y `cargo test --locked --workspace`: 599 pruebas, con las
+  6 nuevas y los montajes FUSE.
+- Se unieron la documentación y los manuales, y se añadió la comprobación de las cachés al plan de pruebas físicas.
+- **Sin probar:** Windows, macOS y ningún disco o memoria de Xbox 360 real.
+
+## Cambios del 27 de diciembre de 2026
+
+- **`fsck --no-fat` (`-f`):** comprueba las carpetas sin juzgar la FAT; no se combina con `--fix`.
+- **`format --no` (`-n`):** muestra el plan y no escribe nada.
+- **Recuperación:** `--by-date` y `--leaked-as-free` en `recover` y `mount --deleted`.
+- **Cachés de un disco duro** con `XTAF`: se abren en solo lectura, con un volumen de 2 GiB (o el tamaño de `mkfs.fatx` en
+  `gamecache`).
+
+Probado solo con imágenes. Falta confirmar con un disco real dónde empiezan y cuánto miden los volúmenes de las cachés.
+
+### FAT en USB, fin de cadena y sector de seguridad
+
+- **FAT en memorias USB:** la partición `content` se abre con entradas de 4 bytes aunque el tamaño pida 2, salvo que la
+  tabla empiece como una de 2 bytes (`Geometry::compute_wide`, `FatxVolume::open_usb_data`). Una imagen de un solo volumen
+  cuya tabla empiece por `FFFFFFF8` también se lee así.
+- **Fin de cadena:** en volúmenes de 360, `fsck` marca como error una cadena que acabe en algo distinto de todo unos y
+  `--fix` escribe la marca correcta. Leer sigue funcionando.
+- **Sector de seguridad:** `info` muestra el logo (tamaño y si coincide con su hash), el hash y la firma RSA, que no se
+  comprueba. SHA-1 propio para no añadir dependencias.
+- **Textos:** quitadas dos líneas sobrantes de `help` sobre `diff list` y puesto al día el manual en español.
+- **Pruebas:** 6 nuevas (pasan desde la unión del 28 de diciembre).
+
+## Cambios del 26 de diciembre de 2026
+
+- **Paquete de Arch** (`packaging/arch/PKGBUILD`, `freexplorer-rs-git`) y **AppImage** (`packaging/appimage/`, y un trabajo
+  nuevo en `release.yml`).
+- **`info`:** modelo y firmware del sector de seguridad y, en una USB, quién la configuró, ID de dispositivo y velocidades.
+- **Unidades de memoria:** la *System Cache* pasa a ser una caché de consola (SFCX) salvo que lleve la firma `XTAF`.
+- **Ayudante polkit** (`freexplorer-rs-helper`): root solo abre el disco y pasa el descriptor a la ventana.
+- **Ventana:** *Repair...* (`fsck --fix`), carpeta nueva, renombrar, mover y *Skip unreadable parts*.
+- **Borrados en el montaje:** `mount --deleted` y *Show deleted files*, de solo lectura.
+
+Probado con imágenes, con montajes FUSE reales, con un dispositivo *loop* para el ayudante, construyendo el paquete con
+`makepkg` en Ubuntu y ejecutando la AppImage. **Sin probar:** un disco o USB de Xbox 360 real, una unidad de memoria real, un
+agente polkit real, el paquete instalado en Arch y los trabajos nuevos de GitHub Actions.
+
+## Cambios de 1.0.0-rc.3
+
+- **`diff undo`** (`changes.rs`, `overlay.rs`): copia de vuelta solo los bloques que `diff apply` escribió. Cada uno se comprueba contra el SHA-256 original guardado en el archivo de cambios, el disco no puede haber cambiado, y antes de escribir se simula el resultado y se le pasa `fsck`. Se puede continuar si se interrumpe.
+- **`diff list` rápido:** no lee un archivo si ocupa las mismas posiciones en los dos lados y ninguna está en un bloque del archivo de cambios. Una prueba de 300 rondas al azar compara su resultado con el de leerlo todo, e incluye reescrituras con la misma fecha, entradas intercambiadas y cadenas cruzadas. `--full` recupera el comportamiento anterior. La ventana usa el modo rápido.
+- **`rescue`** (`rescue.rs`): imagen de un disco que falla al estilo GNU `ddrescue`, con mapa en su formato, reanudación, `--retries` y `--reverse`. La imagen queda marcada como incompleta hasta terminar sin sectores malos.
+- Además, de las revisiones anteriores de esta candidata: restaurar borrados en su sitio, recuperación desde la ventana, `--json`, API tipada en `fx-core`, explorador en la ventana y la corrección de las entradas que reaparecían.
+
+## Actualización de la documentación (24 de diciembre de 2026)
+
+Solo cambian archivos Markdown; el código no se tocó ni se compiló. Se contrastaron los documentos con el código:
+
+- Los workflows: `ci.yml` compila, pasa Clippy y las pruebas en las seis plataformas, y `fuzz.yml` corre también en pull
+  requests.
+- La guía de la línea de comandos: faltaban `format --compat-flavor`, `version` y los alias; `--cluster-size` y `--label`
+  solo afectan a Content; `new-image --size 5G` se queda corto; `backup` y `restore` cancelados salen con código 1.
+- La comparativa decía que al abrir se acepta cualquier tamaño de clúster: son potencias de 2 de 512 B a 64 KiB.
+- La guía de compilación clonaba el repositorio original en lugar del fork.
+- La comparativa incorpora FATXplorer (desde su información pública) y la posible integración con xdvdfs.
+- 25 de diciembre: se anotan como pendiente las particiones de caché y se documentan los caracteres válidos en una 360.
+- Combinado con la 1.0.0-rc.3: el plan de pruebas físicas incorpora `rescue` y `diff undo`, y la guía de la ventana la
+  comparación rápida.
+
+## Actualización de la documentación (26 de diciembre de 2026)
+
+Solo cambian archivos Markdown; el código no se tocó ni se compiló.
+
+- [Velocity-Next](https://github.com/Mordaur/Velocity-Next) pasa a ser la referencia principal, por delante de free60, FATXplorer, FATX y el original.
+- La comparativa empieza ahora por si esta versión cumple esos estándares, y lista lo que se podría tomar de Velocity-Next.
+- Detectado al comparar: en la partición de datos de una USB la consola usaría entradas de 4 bytes y el programa las elige
+  por tamaño. También acepta finales de cadena que la consola vería dañados.
+- La wiki de Velocity-Next se leyó por extractos de buscador, así que puede haber detalles sin ver.
+
+## Actualización de la documentación (27 de diciembre de 2026)
+
+Solo cambian archivos Markdown; el código no se tocó ni se compiló.
+
+- La comparativa se pone al día con los cambios del 26 de diciembre: sector de seguridad, unidades de memoria, ayudante
+  polkit, ventana, `mount --deleted`, paquete de Arch y AppImage.
+- El ancho de la FAT en la partición de datos de una USB sigue igual (punto 17).
+- El plan de pruebas físicas incorpora las funciones nuevas.
 
 ## Estado de la lista de trabajo
 
@@ -12,22 +102,26 @@ Esta copia incorpora correcciones y mejoras al código fuente. No significa que 
 |---|---|
 | Recuperar borrados: núcleo de solo lectura (`undelete.rs`), con cuatro niveles de confianza | hecho |
 | Recuperar borrados: listar y extraer (`recover`, `--extract`) | hecho; la CLI lo llama `recover` y no tiene `--list` (listar es lo que hace por defecto) |
-| Recuperar borrados: restaurar en el sitio, y diálogo en la ventana | pendiente |
+| Recuperar borrados: restaurar en el sitio (`restore.rs`, `recover --restore`) y diálogo *Recover...* en la ventana | hecho; probado con imágenes, no con un disco real |
 | 1. Tamaño de sector en `list`, `info` y la ventana | hecho |
 | 2. Uso sin root: documentación, regla udev, `.desktop` e icono | hecho |
 | 3. Pruebas con sectores de 4096 (`.fxdiff`, respaldo, restauración, `put`, `get`) | hecho, también a través de los comandos reales de la CLI (con un gancho que solo existe en las pruebas) |
 | 4. Tamaño de sector fuera de la identidad del `.fxdiff` | hecho, los archivos antiguos se siguen abriendo |
-| 5. Salida `--json` | pendiente |
-| 6. `diff undo` | pendiente |
+| 5. Salida `--json` | hecho en `list`, `info`, `fsck` y `diff list` |
+| 6. `diff undo` | hecho |
 | 7. Fuzzing con `cargo-fuzz` | hecho (cuatro objetivos), con un fallo real corregido |
 | Reducir la superficie `unsafe` de Windows | hecho: Win32 de alto nivel, Registro, carga de DLL y UAC usan envoltorios seguros; quedan 10 expresiones FFI `unsafe` explícitas en tres áreas específicas de Windows |
-| 8. API tipada en `fx-core` para revisar, aplicar y descartar | pendiente |
-| 9. Ayudante con privilegios (polkit/`pkexec`) para la ventana | pendiente (el uso con grupo y regla udev cubre la necesidad de fondo) |
+| 8. API tipada en `fx-core` para revisar, aplicar y descartar | hecho: `fx-core/src/changes.rs` y `transfer.rs`; la ventana ya no lee texto de la línea de comandos |
+| 9. Ayudante con privilegios (polkit/`pkexec`) para la ventana | hecho: `freexplorer-rs-helper`; probado con un `pkexec` simulado, no con un agente polkit real |
 | 10. `fsck --fix` de verdad | hecho: cadenas, tamaños, compartidos, huérfanos a `lost_found`, y carpetas ilegibles (marcar entradas, terminar en 4096, sacar la carpeta con nota); con pruebas de daños aleatorios |
-| 11. `diff list` rápido | pendiente (hoy lee y hashea todos los archivos de las dos versiones) |
-| 12. Recuperación al estilo `ddrescue` | parcial: dos pasadas, informe de sectores y tope; faltan fichero de mapa para reanudar, reintentos configurables, lectura inversa y más pasadas |
+| 11. `diff list` rápido | hecho: solo lee lo que puede diferir; `--full` lo lee todo |
+| 12. Recuperación al estilo `ddrescue` | hecho como `rescue`; probado con un disco simulado y la compatibilidad de mapas con GNU ddrescue 1.27, no con un disco que falle de verdad |
 | 13. Orden de escritura del volumen con barreras y bloques de 4096 | pendiente |
-| 14. Explorador integrado | pendiente |
+| 14. Explorador integrado | hecho: *Browse...*, con carpeta nueva, renombrar, mover y copia tolerante; `fsck --fix` en *Check* |
+| 15. Posible integración con [xdvdfs](https://github.com/antangelo/xdvdfs) para discos de juego de Xbox clásico y Xbox 360 | por estudiar; alcance e ideas en la [comparativa](docs/es/COMPARATIVA.md#posible-integración-con-xdvdfs) |
+| 16. Abrir en solo lectura las cachés (`syscache`, `gamecache`) de un disco duro de 360 cuando contengan FATX | hecho el 27 de diciembre; probado solo con imágenes; detalle en la [comparativa](docs/es/COMPARATIVA.md#particiones-de-caché-de-un-disco-duro-de-360) |
+| 17. Entradas de 4 bytes en la partición de datos de una USB | en el código desde el 27 de diciembre; compila y pasa las pruebas; falta probar con una memoria real |
+| 18. Ideas tomadas de Velocity-Next (nombres legibles, paquetes STFS y SVOD, perfiles); el fin de cadena y el sector de seguridad ya están en el código | por estudiar; [comparativa](docs/es/COMPARATIVA.md#2-cosas-de-velocity-next-que-se-podrían-agregar) |
 
 ## Correcciones
 
@@ -53,7 +147,7 @@ Esta copia incorpora correcciones y mejoras al código fuente. No significa que 
 
 ## Segunda etapa: comodidad de uso (ventana)
 
-- **Revisar, aplicar y descartar cambios:** el botón «Try-out changes...» abre una ventana con las tres acciones. Ejecutan `diff list`, `diff apply` y `diff discard` de la línea de comandos, por lo que ambas interfaces coinciden. Aplicar pide el respaldo y, para un disco real, escribir su nombre; para una imagen, una casilla.
+- **Revisar, aplicar y descartar cambios:** el botón «Try-out changes...» abre una ventana con las tres acciones. Usan la misma lógica de `fx-core` (`changes.rs`) que `diff list`, `diff apply` y `diff discard`, por lo que ambas interfaces coinciden. Aplicar pide el respaldo y, para un disco real, escribir su nombre; para una imagen, una casilla.
 - **Desmontaje externo:** la ventana mira en cada fotograma si alguien desmontó con `fusermount3 -u` o `umount`; la fila vuelve a «sin montar» y se guarda lo pendiente. En Windows no es posible: el controlador no lo indica.
 - **Preferencias de montaje guardadas:** carpeta, nombres largos, propietario, grupo, máscara y modo de prueba con su archivo se conservan entre ejecuciones (`settings.json`, junto al modo oscuro). «Allow writing» no se guarda a propósito.
 - **Copia tolerante desde la ventana:** casilla en la ventana de respaldo, con el resumen de lo ilegible. Al restaurar una copia incompleta se muestra un aviso y hace falta marcar una casilla.
@@ -89,7 +183,7 @@ Se agregaron pruebas para desbordamiento de offsets, protección de atributos `R
 
 ## Documentación
 
-La documentación se rehízo para reflejar el estado actual: `README.md` es ahora un resumen (qué hace, estado, avisos, inicio rápido) con enlaces a `docs/CLI.md` (todos los comandos y opciones explicados, recetas y archivos que se crean), `docs/GUI.md` (cada botón de la ventana y su equivalente en la CLI), `docs/BUILDING.md` (requisitos por sistema, compilación, instalación, uso sin root en Linux, comprobaciones y problemas habituales). Las páginas `man/freexplorer-rs.1` y `man/freexplorer-rs-gui.1` (nueva) dicen lo mismo en formato de manual y se comprobaron con `groff -ww` sin avisos. `PHYSICAL_DISK_TEST_PLAN.md` incluye ahora las pruebas físicas de 4096, de `fsck --fix` y de `recover`. Todo existe también en español: `README.es.md`, `docs/es/` (`CLI.md`, `GUI.md`, `COMPILAR.md`), `fuzz/README.es.md` y las páginas de manual en `man/es/man1/` (comprobadas con `groff -k -ww`, sin avisos); cada documento enlaza a su otra versión. `docs/es/COMPARATIVA.md` es una tabla comparativa de FATX 1.20 (SourceForge), el freeXplorer-rs original (solo su README público) y esta versión, con lo que FATX tiene y aquí falta (borrados visibles en el montaje, restaurar en el sitio...), lo que documenta cada proyecto como pendiente (el `TODO` de FATX) y una lista de propuestas que no tiene ninguno de los tres; lo que no está documentado se marca como tal en lugar de darlo por inexistente. Lo que dicen las guías se comprobó con el programa compilado (`ls -l`, `info --usage`, `format` con y sin confirmación, `new-image`, enlaces simbólicos en `put`, `get` sin `--force`) y varias correcciones salieron de ahí: por ejemplo que un diseño completo de consola exige al menos 5 GB y que `format` sobre una imagen también pide confirmación.
+La documentación se rehízo para reflejar el estado actual: `README.md` es ahora un resumen (qué hace, estado, avisos, inicio rápido) con enlaces a `docs/CLI.md` (todos los comandos y opciones explicados, recetas y archivos que se crean), `docs/GUI.md` (cada botón de la ventana y su equivalente en la CLI), `docs/BUILDING.md` (requisitos por sistema, compilación, instalación, uso sin root en Linux, comprobaciones y problemas habituales). Las páginas `man/freexplorer-rs.1` y `man/freexplorer-rs-gui.1` (nueva) dicen lo mismo en formato de manual y se comprobaron con `groff -ww` sin avisos. `PHYSICAL_DISK_TEST_PLAN.md` incluye ahora las pruebas físicas de 4096, de `fsck --fix` y de `recover`. Todo existe también en español: `README.es.md`, `docs/es/` (`CLI.md`, `GUI.md`, `COMPILAR.md`), `fuzz/README.es.md` y las páginas de manual en `man/es/man1/` (comprobadas con `groff -k -ww`, sin avisos); cada documento enlaza a su otra versión. `docs/es/COMPARATIVA.md` (y `docs/COMPARISON.md`) compara FATX 1.20 (SourceForge), FATXplorer (desde su información pública), el freeXplorer-rs original y esta versión, con lo que FATX tiene y aquí falta (borrados visibles en el montaje, restaurar en el sitio...), lo que documenta cada proyecto como pendiente (el `TODO` de FATX) y una lista de propuestas que no tiene ninguno de los tres; lo que no está documentado se marca como tal en lugar de darlo por inexistente. Lo que dicen las guías se comprobó con el programa compilado (`ls -l`, `info --usage`, `format` con y sin confirmación, `new-image`, enlaces simbólicos en `put`, `get` sin `--force`) y varias correcciones salieron de ahí: por ejemplo que un diseño completo de consola exige algo más de 5 GiB y que `format` sobre una imagen también pide confirmación.
 
 ## Límites que siguen vigentes
 
@@ -98,12 +192,14 @@ La documentación se rehízo para reflejar el estado actual: `README.md` es ahor
 - `diff apply` advierte que la copia previa debe guardarse en otro disco físico, pero no puede demostrar que el destino elegido pertenezca a un dispositivo diferente en todas las combinaciones de USB, RAID, volúmenes y sistemas de archivos. Compruébalo manualmente. Aplicar no es atómico: tras un corte, vuelve a ejecutarlo con el mismo `.fxdiff` o restaura el respaldo verificado.
 - Un corte de corriente puede dejar dañado lo que se creaba y aún no se había confirmado con un `flush` (por ejemplo una carpeta nueva cuya entrada llegó al disco y su contenido no). Las pruebas simuladas no mostraron daños en lo anterior, pero no sustituyen cortes eléctricos reales, cachés internas de discos ni adaptadores USB.
 - El modo de lectura tolerante recupera el contenido legible, pero no puede reconstruir sectores perdidos, y no cubre errores de directorio o metadatos. Los archivos y respaldos resultantes quedan incompletos y los rangos ilegibles se reemplazan por ceros. Un disco muy dañado puede tardar muchísimo; para eso es mejor una herramienta como `ddrescue`.
-- Windows y macOS: solo se compilaron `fx-core` y `fx-platform`. No se compiló el módulo de montaje (WinFsp, macFUSE) ni lo que depende de él, y nada se ejecutó allí. En Windows no se puede vaciar la caché ni detectar un desmontaje externo.
+- Windows y macOS: solo se compilaron `fx-core` y `fx-platform`. No se compiló el módulo de montaje (WinFsp, macFUSE) ni lo que depende de él, y nada se ejecutó allí (eso vale para aquella revisión local; hoy `ci.yml` está configurado para compilar y probar todo el workspace en las seis plataformas, y el resultado se ve en Actions). En Windows no se puede vaciar la caché ni detectar un desmontaje externo.
 - La ventana se comprobó visualmente solo con X11 en una pantalla virtual, en modo claro.
 - El `.fxdiff` sigue pidiendo el mismo tamaño exacto del disco: un adaptador que recorte el último sector incompleto presentaría otro tamaño y se rechazaría. Un `.fxdiff` creado con esta versión no lo abre la anterior (la identidad cambió), aunque esta sí abre los de la anterior.
 - `fsck --fix` y `recover` solo se probaron con imágenes, con daños simulados y con fuzzing. Sacar una carpeta del árbol pierde los nombres de lo que había dentro: está pensado para imágenes o copias, no para el único ejemplar de los datos.
 - El fuzzing del lector de `.fxdiff` apenas pasa de la cabecera, porque cada registro lleva un SHA-256 que un fuzzer no puede adivinar. El resto lo cubren las pruebas normales.
-- La ventana no repara (`fsck --fix`), no recupera borrados (`recover`) ni copia archivos con un comando (`get`, `put`): eso es solo de la línea de comandos por ahora.
+- Desde el 26 de diciembre la ventana repara y su explorador crea carpetas, mueve y renombra. Siguen sin estar en ella `new-image`, `rescue` ni `diff undo`.
+- **Corregido:** si en una carpeta quedaban entradas después de la marca de fin, `put`, `mkdir` y `mv` podían escribir en esa marca y hacer reaparecer una entrada vieja con los clústeres libres. Ahora esas entradas quedan marcadas como borradas al escribir donde estaba el fin.
+- **Cambio de comportamiento:** el primer Ctrl+C durante `get` o `put` ahora detiene la copia y borra el archivo que iba a medias (antes no lo atendían y hacía falta un segundo Ctrl+C, que cortaba el programa).
 - La secuencia de validación para una unidad física está en `PHYSICAL_DISK_TEST_PLAN.md`.
 
 ## Revisión de seguridad y dependencias (1.0.0-rc.2)

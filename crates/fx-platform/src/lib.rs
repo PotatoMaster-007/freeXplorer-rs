@@ -34,6 +34,9 @@ mod windows;
 use windows as sys;
 
 #[cfg(target_os = "linux")]
+pub mod helper;
+
+#[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
 use linux as sys;
@@ -219,6 +222,43 @@ pub fn open_disk(disk: &DiskInfo, writable: bool) -> io::Result<Device> {
 /// `allow_pc_disk` only overrides the mounted-volume guard; the system disk is never writable.
 pub fn open_disk_with_policy(disk: &DiskInfo, writable: bool, allow_pc_disk: bool) -> io::Result<Device> {
     sys::open_disk(disk, writable, allow_pc_disk)
+}
+
+/// `open_disk` for the window. On Linux, when this user may not open the disk and the helper is
+/// installed, it asks for permission with `pkexec` instead of giving up.
+pub fn open_disk_asking(disk: &DiskInfo, writable: bool) -> io::Result<Device> {
+    let direct = open_disk(disk, writable);
+    #[cfg(target_os = "linux")]
+    if let Err(err) = &direct
+        && err.kind() == io::ErrorKind::PermissionDenied
+        && !is_elevated()
+        // nothing to ask a password for when the answer would be no
+        && !disk.is_system
+        && (!writable || safety::check_write(disk, false).is_ok())
+        && let Some(answer) = helper::open_disk(disk, writable)
+    {
+        return answer;
+    }
+    direct
+}
+
+/// Opens a disk for reading only if that takes no password: directly, or because it was opened
+/// before with `open_disk_asking`.
+pub fn open_disk_quietly(disk: &DiskInfo) -> io::Result<Device> {
+    let direct = open_disk(disk, false);
+    #[cfg(target_os = "linux")]
+    if direct.is_err()
+        && let Some(device) = helper::opened_before(disk)
+    {
+        return Ok(device);
+    }
+    direct
+}
+
+/// Lets go of the disks that `open_disk_asking` kept open.
+pub fn forget_opened_disks() {
+    #[cfg(target_os = "linux")]
+    helper::forget();
 }
 
 /// Shared validation used by each platform immediately before opening the raw device.

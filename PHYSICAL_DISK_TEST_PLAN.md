@@ -15,7 +15,10 @@ In addition, this version was tested on Linux with images and simulated devices 
 - A simulated device that accepts only aligned 4096-byte accesses (`StrictSectors`) and counts unaligned ones: formatting, files, `fsck`, `put` and `get`, backup, tolerant backup, restore, and try-out changes (`.fxdiff`) created through a 512-byte adapter and applied through a 4096-byte adapter, and vice versa. No access was misaligned.
 - `fsck --fix` on randomly damaged volumes (broken chains, sizes, first clusters, impossible filename lengths, folders overwritten by other data, folders without a cluster or pointed at another chain): up to 20,000 volumes, checking that repair terminates, leaves no errors, prompts for nothing on a second run and preserves files untouched by the damage.
 - Fuzzing (`fuzz/`) of the partition scanner, volume opening/reading/checking/deleted-file search/repair, `.fxdiff` reader and preferences reader: hundreds of thousands of executions found a loop in `recover` when folders pointed to themselves, which was then fixed.
-- Compilation of `fx-core` and `fx-platform` for Windows (`x86_64-pc-windows-msvc`) and macOS (`aarch64-apple-darwin`). The mount layer (WinFsp and macFUSE) and programs depending on it were not compiled for those systems in that source review.
+- Compilation of `fx-core` and `fx-platform` for Windows (`x86_64-pc-windows-msvc`) and macOS (`aarch64-apple-darwin`). The mount layer (WinFsp and macFUSE) and programs depending on it were not compiled for those systems in that source review. Today `ci.yml` is set up to build and test the whole workspace on Linux, Windows and macOS (x86_64 and ARM64); check in the Actions tab that it passes.
+
+`rescue` was tested with a simulated drive and its maps for compatibility with GNU ddrescue 1.27; `diff undo`, only with
+images and simulated devices.
 
 None of the above was tested with genuinely bad sectors, a physical disconnect, or Windows/macOS at runtime. The fork's GitHub Actions workflows now attempt full release builds for six OS/architecture combinations, but a successful build still does not demonstrate runtime mounting or safe physical-drive behavior.
 
@@ -24,7 +27,7 @@ None of the above was tested with genuinely bad sectors, a physical disconnect, 
 1. Make a complete backup of the original drive. Store the image and its `.sha256` file on another physical disk, not on the Xbox drive being tested. Backup creation verifies the image read by default.
 2. Carefully check the device identifier (`disk:N`, for example `disk:sdb` on Linux). It can change after disconnecting and reconnecting a drive. `.fxdiff` files no longer depend on it, but the command you type still does.
 3. Unmount every Xbox-drive partition from the operating system before opening it for writing. Do not use `--allow-pc-disk` as a routine workaround: it is an exception for drives with mounted volumes, not confirmation that the selected device is correct.
-4. Do not work with a drive that disconnects, reports I/O errors or shows physical-failure symptoms. First preserve a recoverable image, preferably with specialized tools if the drive is failing (see `backup --tolerate-read-errors` below).
+4. Do not work with a drive that disconnects, reports I/O errors or shows physical-failure symptoms. First preserve a recoverable image, preferably with specialized tools if the drive is failing (see `rescue` below).
 
 ## Recommended validation sequence
 
@@ -46,13 +49,17 @@ None of the above was tested with genuinely bad sectors, a physical disconnect, 
 Use a disposable image, not your physical drive:
 
 - Mount a partition and, from another terminal, unmount it with `fusermount3 -u MOUNTPOINT`. Within a second the row should return to “not mounted” and the log should say it was unmounted externally. This is not detected on Windows because the driver does not report it.
-- If you configured the `packaging/` udev rule (see “Running without administrator rights” in the README), check without `sudo` that `info disk:ID` can open the drive and the GUI lists it; `list --scan` still requires root. Also check that a drive not matching the rule still reports “permission denied”.
+- If you configured the `packaging/` udev rule (see [Running without root](docs/BUILDING.md#running-without-root-linux)), check without `sudo` that `info disk:ID` can open the drive and the GUI lists it; `list --scan` still requires root. Also check that a drive not matching the rule still reports “permission denied”.
 - Change mount options (folder, long names, owner, group, mask and try-out mode), close the GUI and reopen it. They should persist, and “Allow writing” should start unchecked.
 - With try-out mode enabled and some changes made, open “Try-out changes...” and select “Review changes”. Then try “Apply to the drive...” on an image copy and inspect the backup. “Discard changes...” should delete only the changes file.
 - Create a backup on a healthy drive with “Keep going past parts of the drive that can't be read” checked: it should not be marked incomplete. When restoring an incomplete backup, the GUI should show a red warning and refuse to continue until the checkbox is selected.
 
 ## New recovery features and their limits
 
+- `rescue` gets what can be got off a failing drive into an image and can be stopped and gone on with. It is the first
+  choice for a damaged drive. The image stays marked incomplete while anything is missing. Keep it on another physical drive.
+- `diff undo` copies back only the blocks `diff apply` wrote. It refuses if the drive was written to since; the way back is
+  then `restore` with the whole backup.
 - `backup --tolerate-read-errors` can recover readable sectors and report unreadable ones, but replaces damaged ranges with zeros. It uses two passes: first sectors that can be read normally, then unreadable areas sector by sector. It keeps `.bad-sectors.txt` next to the image. It stops and deletes its output if 64 MiB in a row are unreadable (change this with `--max-unreadable`), which usually indicates a loose cable or an unresponsive drive. It can take a very long time on a failing disk and can be cancelled at any time.
 - The CLI refuses to restore an incomplete backup unless `--allow-incomplete` is provided. The GUI accepts one only if you explicitly select its checkbox.
 - `get --tolerate-read-errors` does the same for file ranges, not directory or metadata errors, and also uses the `--max-unreadable` limit.
@@ -69,12 +76,38 @@ Do all of this with `new-image` or a backup copy, never with the only copy of yo
 3. **Unreadable root.** Damage a root entry in the same way. `fsck --fix` should offer to mark entries only, never remove the root, and `--auto` should repair it.
 4. **`recover`.** Use `rm` to delete several files of different sizes from an otherwise untouched image, and do not write anything afterward. `recover test.img content` should list them as `intact`; `--extract folder` should copy them with a `recovery-report.txt`, and their hashes should match the originals. Then write new files and repeat: overwritten files should change to `scattered`, `contested` or `lost`. `recover` must never write to the image (compare the image's `.sha256` before and after).
 5. After any repair, run a full `fsck`. If the volume is intended for a console, check that the console recognizes it before trusting it.
+6. `diff undo`. Apply changes to a disposable image with `diff apply` and keep the backup it makes. Then
+   `diff undo test.img changes.fxdiff backup.img --yes` must leave the image with the same SHA-256 as before applying.
+   Repeat, but write something to the image before undoing: it must refuse without writing anything.
+7. `rescue`. `rescue test.img copy.img` on a healthy image must give a copy with the same SHA-256 and leave the map
+   `copy.img.map`. Stop it with Ctrl+C on a large image and run the same command again: it must go on where it was.
+8. **FAT width on a USB stick (read-only).** Set up a stick of 1 GB or less from the console, copy a file onto it with the
+   console and run `list`, `info` and `ls <stick> content` here. Copy the `Xbox360` folder first. The file must show up and
+   `info` must say 32-bit FAT. If it says 16 and everything looks fine, the stick doesn't follow Velocity-Next's rule: note
+   it down.
+9. **Polkit helper with a real agent.** Without sudo, pick in the window a test drive your user can't read: it must ask for
+   the password, open it read-only and not leave the window running as root. Cancel once.
+10. **Deleted files in a mount** (image or test drive). Delete a file and mount with `mount --deleted`: it must show up, with
+    the same content, and the drive must not change.
+11. **Repair from the window** (disposable image): *Check* and *Repair...* must end like `fsck --fix`.
+12. **Real memory unit:** `info` must show the *System Cache* as not FATX unless it has `XTAF`. Do not format it.
+13. **End of chain (read-only).** Run `fsck` without `--fix` on a drive only the console has used. There must be no chain
+    ending messages; if there are many, the rule is wrong: don't use `--fix`.
+14. **Security sector logo (read-only).** `info` on an original drive must show a PNG logo that has the hash the sector keeps.
+    Note what comes out.
+15. **Hard drive caches (read-only).** `info` on a console drive: if *System Cache* or *Game Cache* shows as
+    *read-only (console cache)*, check that `ls` lists sensible names and note where the volume starts and how long it is.
+    Writing to it must be refused.
 
 ## Operations that must remain experimental
 
 Until they have been explicitly tested with disposable physical drives and the results verified in an Xbox 360, avoid:
 
+- **Writing to a USB stick whose data partition is under 1 GiB**, until test 8 has passed.
 - Formatting partitions on an original drive.
+- Running `diff undo` on a physical drive, or relying on `rescue` with a failing drive as the only possible copy without
+  first seeing how it behaves with your adapter.
+- Running `fsck --fix --yes` on a drive written by another tool: FATXplorer allows folders with more than 4096 entries, and `--yes` would agree to cut them. Run `fsck` without `--fix` first.
 - Restoring an image to a physical drive.
 - Running `fsck --fix` directly on the only copy of your data, especially accepting “Take the folder out instead?” or “End it after the first 4096?” on a real drive: the names inside will be lost.
 - Assuming that a successful operation guarantees the console will recognize the drive.

@@ -23,6 +23,15 @@ const SHORTCUTS: [(char, &str); 7] = [
 
 impl Args {
     pub fn parse(args: &[String], options_with_values: &[&str]) -> Result<Args, CliError> {
+        Args::parse_with(args, options_with_values, &[])
+    }
+
+    /// `parse` for a command where a short letter means something else than usual.
+    pub fn parse_with(
+        args: &[String],
+        options_with_values: &[&str],
+        shortcuts: &[(char, &str)],
+    ) -> Result<Args, CliError> {
         let takes_value: HashSet<&str> = options_with_values.iter().copied().collect();
         let mut parsed = Args::default();
         let mut i = 0;
@@ -55,8 +64,9 @@ impl Args {
                 parsed.add_to_list("o", value);
             } else if a.len() > 1 && a.starts_with('-') && !a[1..].starts_with(|c: char| c.is_ascii_digit()) {
                 for c in a[1..].chars() {
-                    let (_, name) = SHORTCUTS
+                    let (_, name) = shortcuts
                         .iter()
+                        .chain(SHORTCUTS.iter())
                         .find(|(short, _)| *short == c)
                         .ok_or_else(|| CliError::Usage(format!("unknown option -{c}")))?;
                     parsed.options.insert((*name).to_string(), None);

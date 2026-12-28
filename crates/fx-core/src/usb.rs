@@ -25,6 +25,68 @@ pub const FOLDER: &str = "Xbox360";
 /// Where in `Data0000` the total of the other files is written, 8 bytes, big endian.
 const SIZE_AT: u64 = 0x240;
 
+/// The rest of what is written about the stick in the first sectors of `Data0000`, from the free60
+/// wiki ("Configuration file"). All big endian, like the size.
+const DEVICE_ID_AT: usize = 0x228;
+const CERTIFICATE_SIZE_AT: usize = 0x23C;
+const READ_SPEED_AT: usize = 0x248;
+const WRITE_SPEED_AT: usize = 0x24A;
+const HEADER_END: usize = 0x24C;
+
+/// Who set a stick up, which the size of the certificate in it says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfiguredBy {
+    /// An Xbox 360, which signs what it writes with its own key.
+    Console,
+    /// Microsoft, before the stick was sold.
+    Microsoft,
+    /// A size that neither of those writes.
+    Unknown,
+}
+
+/// What `Data0000` says about the stick it is on. Nothing here is checked against the signature.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UsbHeader {
+    pub device_id: [u8; 20],
+    pub certificate_size: u32,
+    /// The size of the other files together.
+    pub data_length: u64,
+    /// In KB/s, as measured when the stick was set up.
+    pub read_speed: u16,
+    pub write_speed: u16,
+}
+
+impl UsbHeader {
+    fn parse(raw: &[u8; HEADER_END]) -> UsbHeader {
+        let mut device_id = [0u8; 20];
+        device_id.copy_from_slice(&raw[DEVICE_ID_AT..DEVICE_ID_AT + 20]);
+        let be16 = |at: usize| u16::from_be_bytes([raw[at], raw[at + 1]]);
+        let mut certificate = [0u8; 4];
+        certificate.copy_from_slice(&raw[CERTIFICATE_SIZE_AT..CERTIFICATE_SIZE_AT + 4]);
+        let mut length = [0u8; 8];
+        length.copy_from_slice(&raw[SIZE_AT as usize..SIZE_AT as usize + 8]);
+        UsbHeader {
+            device_id,
+            certificate_size: u32::from_be_bytes(certificate),
+            data_length: u64::from_be_bytes(length),
+            read_speed: be16(READ_SPEED_AT),
+            write_speed: be16(WRITE_SPEED_AT),
+        }
+    }
+
+    pub fn configured_by(&self) -> ConfiguredBy {
+        match self.certificate_size {
+            0x228 => ConfiguredBy::Console,
+            0x100 => ConfiguredBy::Microsoft,
+            _ => ConfiguredBy::Unknown,
+        }
+    }
+
+    pub fn device_id_hex(&self) -> String {
+        self.device_id.iter().map(|b| format!("{b:02X}")).collect()
+    }
+}
+
 /// The console's own files, which come before the ones that hold the drive.
 const OWN_FILES: usize = 2;
 
@@ -193,6 +255,20 @@ impl UsbDataDevice {
         let inside = at - part.start;
         let count = ((part.length - inside).min(wanted as u64)) as usize;
         Ok((part, inside, count))
+    }
+}
+
+impl UsbDataDevice {
+    /// What the first file says about the stick. None if it is too short to say it.
+    pub fn header(&self) -> io::Result<Option<UsbHeader>> {
+        match self.files.first() {
+            Some(first) if first.length >= HEADER_END as u64 => {
+                let mut raw = [0u8; HEADER_END];
+                read_exact_at(&first.file, &mut raw, 0)?;
+                Ok(Some(UsbHeader::parse(&raw)))
+            }
+            _ => Ok(None),
+        }
     }
 }
 

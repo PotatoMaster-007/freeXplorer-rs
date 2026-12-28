@@ -5,7 +5,7 @@ use fx_core::device::{BlockDevice, Device, FileDevice, SliceDevice};
 use fx_core::fatx::FatxVolume;
 use fx_core::overlay::{DriveIdentity, OverlayDevice};
 use fx_core::size;
-use fx_core::usb::UsbDataDevice;
+use fx_core::usb::{UsbDataDevice, UsbHeader};
 use fx_core::xbox360::layout;
 use fx_core::xbox360::scanner::{self, DetectedPartition, DriveKind, DriveScan};
 use fx_platform::{DiskInfo, safety};
@@ -78,6 +78,8 @@ pub struct Target {
     pub disk: Option<DiskInfo>,
     /// The files of a USB drive that the console made, which isn't laid out like a hard drive.
     pub usb: bool,
+    /// What the USB drive says about itself.
+    pub usb_header: Option<UsbHeader>,
 }
 
 impl Target {
@@ -169,6 +171,7 @@ impl Target {
                 description: spec.to_string(),
                 disk: None,
                 usb: false,
+                usb_header: None,
             });
         }
         if let Some(id) = fx_platform::parse_disk_spec(spec) {
@@ -187,6 +190,7 @@ impl Target {
                 description: info.display(),
                 disk: Some(info),
                 usb: false,
+                usb_header: None,
             });
         }
 
@@ -199,11 +203,14 @@ impl Target {
                 device.name(),
                 size::format(device.len())
             );
+            // only for `info` to show, so one that can't be read is no reason to stop
+            let usb_header = device.header().ok().flatten();
             return Ok(Target {
                 device: Arc::new(device),
                 description,
                 disk: None,
                 usb: true,
+                usb_header,
             });
         }
 
@@ -219,6 +226,7 @@ impl Target {
             description,
             disk: None,
             usb: false,
+            usb_header: None,
         })
     }
 }
@@ -241,7 +249,12 @@ pub fn describe(kind: DriveKind) -> &'static str {
 /// The partition the user asked for, or the obvious one if they didn't say.
 pub fn pick(scan: &DriveScan, name: Option<&str>) -> Result<DetectedPartition, CliError> {
     let Some(name) = name else {
-        let mountable: Vec<&DetectedPartition> = scan.partitions.iter().filter(|p| p.can_mount()).collect();
+        // a console cache is only opened when it is asked for by name
+        let mountable: Vec<&DetectedPartition> = scan
+            .partitions
+            .iter()
+            .filter(|p| p.can_mount() && !p.read_only())
+            .collect();
         return match mountable.as_slice() {
             [only] => Ok((*only).clone()),
             [] => Err(CliError::Usage("there are no FATX partitions here to open".into())),

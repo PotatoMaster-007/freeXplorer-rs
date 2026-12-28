@@ -1,11 +1,13 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use fx_core::Error;
 use fx_core::backup::{self, BackupOptions, RestoreOptions};
 use fx_core::device::FileDevice;
+use fx_core::rescue::{self, Phase, RescueOptions};
 use fx_core::size;
 use fx_core::xbox360::security;
 use fx_platform::KeepAwake;
@@ -272,6 +274,114 @@ const CACHE_NOTE: &str = "This system can't be told to forget what it remembers 
 
 /// `--max-unreadable SIZE`: how much in a row may be unreadable before a tolerant copy gives up.
 /// It only means something together with `--tolerate-read-errors`, so that is required.
+// rescue <disk:N | image> <file> [--map FILE] [--retries N] [--reverse]
+pub fn rescue(args: &[String], ctx: &mut Context) -> Outcome {
+    let a = Args::parse(args, &["map", "retries"])?;
+    a.reject_unknown(&["map", "retries", "reverse"])?;
+    let spec = a.require(0, "drive to rescue (disk:N or an image file)")?;
+    let file = Path::new(a.require(1, "image to copy it into")?);
+    let map = match a.get("map") {
+        Some(path) => PathBuf::from(path),
+        None => {
+            let mut name = file.as_os_str().to_os_string();
+            name.push(".map");
+            PathBuf::from(name)
+        }
+    };
+    let retries = match a.get("retries") {
+        Some(text) => text
+            .parse::<u32>()
+            .map_err(|_| CliError::Usage(format!("--retries takes a number of passes, not \"{text}\"")))?,
+        None => 0,
+    };
+
+    // only ever read
+    let source = Target::open(spec, false, false)?;
+    let length = source.device.len();
+    say!(ctx, "{}, {}", source.description, size::format(length));
+    say!(
+        ctx,
+        "image {}, map {}",
+        std::path::absolute(file)?.display(),
+        map.display()
+    );
+    if map.exists() {
+        say!(ctx, "going on with what the map says is left");
+    } else {
+        let check = backup::check_destination(file, length, fx_platform::destination_info);
+        if let Some(problem) = check.problem {
+            return Err(CliError::Usage(problem));
+        }
+        if let Some(warning) = check.warning {
+            say!(ctx, "{warning}");
+        }
+    }
+
+    let _awake = KeepAwake::new("Rescuing a drive");
+    let cancel = ctx.cancel.clone();
+    let mut last = None::<(Phase, u32, Instant)>;
+    let options = RescueOptions {
+        retries,
+        reverse: a.has("reverse"),
+    };
+    let done = rescue::rescue(source.device.as_ref(), file, &map, options, &cancel, &mut |state| {
+        // a line when something new starts, and otherwise every few seconds
+        let due = last.is_none_or(|(phase, pass, at)| {
+            phase != state.phase || pass != state.pass || at.elapsed() >= Duration::from_secs(5)
+        });
+        if due {
+            last = Some((state.phase, state.pass, Instant::now()));
+            let percent = |bytes: u64| 100.0 * bytes as f64 / state.size.max(1) as f64;
+            if state.phase == Phase::Finished {
+                say!(
+                    ctx,
+                    "computing the SHA-256 of the image: {:.0}%",
+                    percent(state.position)
+                );
+            } else {
+                say!(
+                    ctx,
+                    "{} (pass {}) at {:.1}%: {} rescued ({:.2}%), {} bad, {} still to look at",
+                    state.phase.name(),
+                    state.pass,
+                    percent(state.position),
+                    size::format(state.rescued),
+                    percent(state.rescued),
+                    size::format(state.bad),
+                    size::format(state.pending)
+                );
+            }
+        }
+    });
+    let done = match done {
+        Ok(done) => done,
+        Err(Error::Cancelled) => {
+            say!(ctx, "Stopped. The map is saved; run the same command to go on.");
+            return Err(CliError::Cancelled);
+        }
+        Err(err) => return Err(err.into()),
+    };
+
+    say!(ctx, "SHA-256 {}", done.sha256);
+    if done.bad == 0 {
+        say!(ctx, "Done. All of {} was rescued.", size::format(done.size));
+        return Ok(0);
+    }
+    say!(
+        ctx,
+        "Done, but {} couldn't be read, in {} area(s), and is zeros in the image ({} rescued). List: {}",
+        size::format(done.bad),
+        done.bad_areas,
+        size::format(done.rescued),
+        backup::bad_sectors_path(file).display()
+    );
+    say!(
+        ctx,
+        "--retries N asks for the bad sectors again. restore refuses this image unless you accept the missing data."
+    );
+    Ok(1)
+}
+
 pub(crate) fn max_unreadable(a: &Args) -> Result<u64, CliError> {
     let Some(text) = a.get("max-unreadable") else {
         return Ok(fx_core::backup::MAX_UNREADABLE_RUN);

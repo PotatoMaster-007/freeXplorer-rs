@@ -13,6 +13,10 @@ plist = "1"
 [target."cfg(unix)".dependencies]
 rustix = { version = "1.1.6", features = ["fs", "process"] }
 
+[target."cfg(target_os = \"linux\")".dependencies]
+# sending the open disk from the helper to the window
+rustix = { version = "1.1.6", features = ["net", "stdio"] }
+
 [dev-dependencies]
 tempfile = "3.27.0"
 

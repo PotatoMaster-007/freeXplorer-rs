@@ -48,6 +48,16 @@ impl FatxVolume {
     }
 
     pub fn open(device: Device, writable: bool) -> Result<FatxVolume> {
+        Self::open_as(device, writable, false)
+    }
+
+    /// Opens the data partition of a USB drive. The console gives it a FAT of 4 byte entries
+    /// whatever its size, so that is what is assumed unless the table shows 2 byte ones.
+    pub fn open_usb_data(device: Device, writable: bool) -> Result<FatxVolume> {
+        Self::open_as(device, writable, true)
+    }
+
+    fn open_as(device: Device, writable: bool, usb_data: bool) -> Result<FatxVolume> {
         if device.len() < HEADER_SIZE + SECTOR_SIZE {
             return Err(Error::fatx(ErrorKind::NotFatx, "too small to be a FATX partition"));
         }
@@ -76,7 +86,21 @@ impl FatxVolume {
                 format!("header says {spc} sectors per cluster, that can't be right"),
             ));
         }
-        let geometry = Geometry::compute(device.len(), spc)?;
+        let mut geometry = Geometry::compute(device.len(), spc)?;
+        // Where the size alone would say 2 byte entries, the first bytes of the table settle it:
+        // a 4 byte table starts with the media entry FFFFFFF8, a 2 byte one with FFF8.
+        if geometry.fat_entry_size == 2 && flavor.is_big_endian() {
+            let mut table = [0u8; 4];
+            device.read_at(HEADER_SIZE, &mut table)?;
+            let wide = if usb_data {
+                table[..2] != [0xFF, 0xF8]
+            } else {
+                table == [0xFF, 0xFF, 0xFF, 0xF8]
+            };
+            if wide {
+                geometry = Geometry::compute_wide(device.len(), spc)?;
+            }
+        }
         if root_cluster < 1 || root_cluster > geometry.cluster_count {
             return Err(Error::fatx(
                 ErrorKind::Corrupt,

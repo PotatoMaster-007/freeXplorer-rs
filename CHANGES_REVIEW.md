@@ -2,7 +2,96 @@
 
 **English** · [Español](CHANGES_REVIEW.es.md)
 
-This fork's next release candidate is **1.0.0-rc.2**. The previously published `v1.0.0-rc.1` tag must remain unchanged; this revision therefore uses a new candidate number. This copy includes source-code fixes and improvements. It does not certify the program for every physical drive: no Xbox 360 disk was tested as part of this review. The project reports that, on Linux with Rust 1.100, `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --workspace` all passed. Rust 1.95 is the declared minimum because egui 0.37 requires it.
+This fork's next release candidate is **1.0.0-rc.3**. Tags already published must remain unchanged; this revision therefore uses a new candidate number. This copy includes source-code fixes and improvements. It does not certify the program for every physical drive: no Xbox 360 disk was tested as part of this review. The project reports that, on Linux with Rust 1.100, `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --workspace` all passed. Rust 1.95 is the declared minimum because egui 0.37 requires it.
+
+## Merge of December 28, 2026
+
+The rc3-extras version and the December 27 changes (FAT on USB, end of chain and security sector) had been made separately on
+the same base. They were merged without dropping features from either.
+
+- The FAT on USB, end of chain and security sector changes were built for the first time. They needed `cargo fmt` and fixes for
+  three Clippy warnings in the SHA-1 of `security.rs` (`as_chunks`), without changing what it computes.
+- With Rust 1.100.1 on Linux x86_64, `cargo fmt --all -- --check` (also in `fuzz/`),
+  `cargo clippy --locked --workspace --all-targets -- -D warnings` and `cargo test --locked --workspace` pass: 599 tests,
+  including the 6 new ones and the FUSE mounts.
+- The documentation and manual pages were merged, and a check of the caches was added to the physical-drive test plan.
+- **Not tested:** Windows, macOS, or any real Xbox 360 drive or stick.
+
+## Changes of December 27, 2026
+
+- **`fsck --no-fat` (`-f`):** checks the folders without judging the FAT; it can't go with `--fix`.
+- **`format --no` (`-n`):** shows the plan and writes nothing.
+- **Recovery:** `--by-date` and `--leaked-as-free` for `recover` and `mount --deleted`.
+- **Hard drive caches** with `XTAF`: opened read-only, as a 2 GiB volume (or the `mkfs.fatx` length for `gamecache`).
+
+Tested with images only. Where the cache volumes start and how long they are still needs confirming on a real drive.
+
+### FAT on USB, end of chain and security sector
+
+- **FAT on USB sticks:** the `content` partition is opened with 4-byte entries even when its size asks for 2, unless the
+  table starts like a 2-byte one (`Geometry::compute_wide`, `FatxVolume::open_usb_data`). An image of a single volume whose
+  table starts with `FFFFFFF8` is read that way too.
+- **End of chain:** on 360 volumes `fsck` reports a chain ending in anything but all ones as an error and `--fix` writes the
+  proper mark. Reading still works.
+- **Security sector:** `info` shows the logo (size and whether it has its hash), the hash and the RSA signature, which is not
+  checked. Its own SHA-1, so as to add no dependency.
+- **Texts:** removed two leftover lines of `help` about `diff list` and brought the Spanish manual page up to date.
+- **Tests:** 6 new ones (they pass since the December 28 merge).
+
+## Changes of December 26, 2026
+
+- **Arch package** (`packaging/arch/PKGBUILD`, `freexplorer-rs-git`) and **AppImage** (`packaging/appimage/`, and a new job in
+  `release.yml`).
+- **`info`:** model and firmware from the security sector and, for a USB drive, who set it up, device ID and speeds.
+- **Memory units:** the *System Cache* is now a console cache (SFCX) unless it has the `XTAF` signature.
+- **polkit helper** (`freexplorer-rs-helper`): root only opens the disk and hands the descriptor to the window.
+- **Window:** *Repair...* (`fsck --fix`), new folder, rename, move and *Skip unreadable parts*.
+- **Deleted files in the mount:** `mount --deleted` and *Show deleted files*, read-only.
+
+Tested with images, with real FUSE mounts, with a loop device for the helper, building the package with `makepkg` on Ubuntu and
+running the AppImage. **Not tested:** a real Xbox 360 disk or USB drive, a real memory unit, a real polkit agent, the package
+installed on Arch and the new GitHub Actions jobs.
+
+## Changes in 1.0.0-rc.3
+
+- **`diff undo`** (`changes.rs`, `overlay.rs`): copies back only the blocks `diff apply` wrote. Each is checked against the original SHA-256 kept in the changes file, the drive must not have changed, and the result is simulated and run through `fsck` before writing. It can be gone on with if interrupted.
+- **Fast `diff list`:** a file isn't read if it takes up the same places on both sides and none is in a block of the changes file. A 300-round random test compares its answer with reading everything, including rewrites that keep the date, traded entries and crossed chains. `--full` gives the earlier behaviour. The window uses the fast way.
+- **`rescue`** (`rescue.rs`): an image of a failing drive the GNU `ddrescue` way, with a map in its format, resuming, `--retries` and `--reverse`. The image is marked incomplete until it finishes without bad sectors.
+- Also, from earlier work in this candidate: restoring deleted files in place, recovery from the window, `--json`, a typed API in `fx-core`, an explorer in the window and the fix for entries that showed up again.
+
+## Documentation update (December 24, 2026)
+
+Only Markdown files changed; the code was neither touched nor built. The documents were checked against the code:
+
+- Workflows: `ci.yml` checks, lints and tests on all six platforms, and `fuzz.yml` also runs on pull requests.
+- Command-line guide: `format --compat-flavor`, `version` and the aliases were missing; `--cluster-size` and `--label`
+  affect Content only; `new-image --size 5G` is too small; a cancelled `backup` or `restore` exits with code 1.
+- The comparison said any cluster size is accepted on opening: it is powers of two from 512 B to 64 KiB.
+- The build guide cloned the original repository instead of the fork.
+- Work-list items 8 and 14 were shown as pending here but are done.
+- The comparison now covers FATXplorer (from its public information) and the possible xdvdfs integration.
+- December 25: the cache partitions are noted as pending and the characters valid on a 360 are documented.
+- Merged with 1.0.0-rc.3: the physical-drive test plan now covers `rescue` and `diff undo`, and the window guide the
+  fast comparison.
+
+## Documentation update (December 26, 2026)
+
+Only Markdown files changed; the code was neither touched nor built.
+
+- [Velocity-Next](https://github.com/Mordaur/Velocity-Next) is now the main reference, ahead of free60, FATXplorer, FATX and the original.
+- The comparison now opens with whether this version meets those standards, and lists what could be taken from Velocity-Next.
+- Found while comparing: on a USB data partition the console would use 4-byte entries and the program picks them by size. It
+  also accepts chain endings the console would see as damaged.
+- The Velocity-Next wiki was read through search-engine excerpts, so some details may not have been seen.
+
+## Documentation update (December 27, 2026)
+
+Only Markdown files changed; the code was neither touched nor built.
+
+- The comparison now reflects the December 26 changes: security sector, memory units, polkit helper, window,
+  `mount --deleted`, Arch package and AppImage.
+- The FAT width on a USB data partition is unchanged (item 17).
+- The physical-drive test plan covers the new features.
 
 ## Work-list status
 
@@ -10,22 +99,26 @@ This fork's next release candidate is **1.0.0-rc.2**. The previously published `
 |---|---|
 | Deleted-file recovery: read-only core (`undelete.rs`), with four confidence levels | done |
 | Deleted-file recovery: list and extract (`recover`, `--extract`) | done; the CLI command is `recover` and has no `--list` option (listing is the default) |
-| Deleted-file recovery: restore in place, and a dialog in the GUI | pending |
+| Deleted-file recovery: restore in place (`restore.rs`, `recover --restore`) and the *Recover...* window in the GUI | done; tested with images, not with a physical drive |
 | 1. Sector size in `list`, `info` and the GUI | done |
 | 2. Running without root: documentation, udev rule, `.desktop` file and icon | done |
 | 3. Tests with 4096-byte sectors (`.fxdiff`, backup, restore, `put`, `get`) | done, including real CLI commands through a test-only hook |
 | 4. Remove sector size from `.fxdiff` identity | done; older files still open |
-| 5. `--json` output | pending |
-| 6. `diff undo` | pending |
+| 5. `--json` output | done for `list`, `info`, `fsck` and `diff list` |
+| 6. `diff undo` | done |
 | 7. `cargo-fuzz` fuzzing | done (four targets); one real bug was found and fixed |
 | Reduce Windows `unsafe` surface | done: high-level Win32, Registry, DLL-loading and UAC operations use safe wrappers; 10 explicit FFI `unsafe` expressions remain in three Windows-specific areas |
-| 8. Typed `fx-core` API for review, apply and discard | pending |
-| 9. Privilege helper (`polkit`/`pkexec`) for the GUI | pending (group access and the udev rule cover the underlying need) |
+| 8. Typed `fx-core` API for review, apply and discard | done: `fx-core/src/changes.rs` and `transfer.rs`; the GUI no longer reads command-line text |
+| 9. Privilege helper (`polkit`/`pkexec`) for the GUI | done: `freexplorer-rs-helper`; tested with a stand-in `pkexec`, not with a real polkit agent |
 | 10. Functional `fsck --fix` | done: chains, sizes, shared clusters, orphans moved to `lost_found`, and unreadable folders (mark entries, truncate at 4096, or remove the folder with a note); random-damage tests included |
-| 11. Faster `diff list` | pending (currently reads and hashes all files in both versions) |
-| 12. `ddrescue`-style recovery | partial: two passes, sector report and limit; a resumable map file, configurable retries, reverse reading and more passes are still missing |
+| 11. Fast `diff list` | done: only reads what could differ; `--full` reads everything |
+| 12. `ddrescue`-style recovery | done as `rescue`; tested with a simulated drive and map compatibility with GNU ddrescue 1.27, not with a really failing drive |
 | 13. Volume write ordering with barriers and 4096-byte blocks | pending |
-| 14. Integrated file browser | pending |
+| 14. Integrated file browser | done: *Browse...*, with new folder, rename, move and tolerant copy; `fsck --fix` from *Check* |
+| 15. Possible [xdvdfs](https://github.com/antangelo/xdvdfs) integration for original Xbox and Xbox 360 game discs | to be studied; scope and ideas in the [comparison](docs/COMPARISON.md#possible-xdvdfs-integration) |
+| 16. Open the caches (`syscache`, `gamecache`) of a 360 hard drive read-only when they hold FATX | done on December 27; tried with images only; details in the [comparison](docs/COMPARISON.md#cache-partitions-of-a-360-hard-drive) |
+| 17. 4-byte entries on a USB data partition | in the code since December 27; builds and passes its tests; still to be tried with a real stick |
+| 18. Ideas taken from Velocity-Next (readable names, STFS and SVOD packages, profiles); end of chain and security sector are already in the code | to be studied; [comparison](docs/COMPARISON.md#2-things-from-velocity-next-that-could-be-added) |
 
 ## Fixes
 
@@ -50,7 +143,7 @@ This fork's next release candidate is **1.0.0-rc.2**. The previously published `
 
 ## Stage two: GUI usability
 
-- **Review, apply and discard changes:** the “Try-out changes...” button opens a window with all three actions. They run the CLI's `diff list`, `diff apply` and `diff discard`, keeping both interfaces consistent. Applying asks for the backup location and, for a physical disk, requires typing its name; for an image, it uses a checkbox.
+- **Review, apply and discard changes:** the “Try-out changes...” button opens a window with all three actions. They use the same `fx-core` logic (`changes.rs`) as `diff list`, `diff apply` and `diff discard`, keeping both interfaces consistent. Applying asks for the backup location and, for a physical disk, requires typing its name; for an image, it uses a checkbox.
 - **External unmount detection:** on every frame, the GUI checks whether a user unmounted with `fusermount3 -u` or `umount`; the row returns to “not mounted” and pending state is saved. This is not possible on Windows because the driver does not report it.
 - **Saved mount preferences:** mount folder, long names, owner, group, mask and the try-out mode/file are retained between runs (`settings.json`, alongside dark mode). “Allow writing” is deliberately not saved.
 - **Tolerant backup in the GUI:** a checkbox in the backup window displays a summary of unreadable areas. Restoring an incomplete backup shows a warning and requires an explicit checkbox.
@@ -86,7 +179,7 @@ Tests were added for offset overflow, `READ_ONLY` attribute protection, orphan r
 
 ## Documentation
 
-The documentation was rewritten to reflect the current state. `README.md` is now a summary (features, status, warnings and quick start) linking to `docs/CLI.md` (all commands and options, recipes and generated files), `docs/GUI.md` (each GUI button and its CLI equivalent) and `docs/BUILDING.md` (per-system requirements, building, installation, running without root on Linux, checks and common problems). The `man/freexplorer-rs.1` and new `man/freexplorer-rs-gui.1` pages describe the same behavior as manual pages and were checked with `groff -ww` without warnings. `PHYSICAL_DISK_TEST_PLAN.md` now includes physical tests for 4096-byte sectors, `fsck --fix` and `recover`. Everything is also available in Spanish: `README.es.md`, `docs/es/` (`CLI.md`, `GUI.md`, `COMPILAR.md`), `fuzz/README.es.md` and manual pages under `man/es/man1/` (checked with `groff -k -ww` without warnings); each document links to its counterpart. `docs/es/COMPARATIVA.md` compares FATX 1.20 (SourceForge), the original freeXplorer-rs (based only on its public README) and this version. It covers features FATX has that are missing here (deleted files visible in the mount, in-place restore, etc.), each project's documented TODO items (FATX's `TODO`) and suggestions missing from all three; undocumented items are marked as unknown rather than assumed absent. The guides were checked against the compiled program (`ls -l`, `info --usage`, `format` with and without confirmation, `new-image`, symbolic links in `put`, and `get` without `--force`), which led to several corrections: for example, a complete console layout requires at least 5 GB and `format` on an image also asks for confirmation.
+The documentation was rewritten to reflect the current state. `README.md` is now a summary (features, status, warnings and quick start) linking to `docs/CLI.md` (all commands and options, recipes and generated files), `docs/GUI.md` (each GUI button and its CLI equivalent) and `docs/BUILDING.md` (per-system requirements, building, installation, running without root on Linux, checks and common problems). The `man/freexplorer-rs.1` and new `man/freexplorer-rs-gui.1` pages describe the same behavior as manual pages and were checked with `groff -ww` without warnings. `PHYSICAL_DISK_TEST_PLAN.md` now includes physical tests for 4096-byte sectors, `fsck --fix` and `recover`. Everything is also available in Spanish: `README.es.md`, `docs/es/` (`CLI.md`, `GUI.md`, `COMPILAR.md`), `fuzz/README.es.md` and manual pages under `man/es/man1/` (checked with `groff -k -ww` without warnings); each document links to its counterpart. `docs/COMPARISON.md` (and `docs/es/COMPARATIVA.md`) compares FATX 1.20 (SourceForge), FATXplorer (from its public information), the original freeXplorer-rs and this version. It covers features FATX has that are missing here (deleted files visible in the mount, in-place restore, etc.), each project's documented TODO items (FATX's `TODO`) and suggestions missing from all three; undocumented items are marked as unknown rather than assumed absent. The guides were checked against the compiled program (`ls -l`, `info --usage`, `format` with and without confirmation, `new-image`, symbolic links in `put`, and `get` without `--force`), which led to several corrections: for example, a complete console layout requires a little over 5 GiB and `format` on an image also asks for confirmation.
 
 ## Remaining limitations
 
@@ -95,12 +188,14 @@ The documentation was rewritten to reflect the current state. `README.md` is now
 - `diff apply` warns that the backup must be stored on another physical disk, but cannot prove that the chosen destination belongs to a different device across every USB, RAID, volume and filesystem combination. Check this manually. Application is not atomic: after a power loss, rerun it with the same `.fxdiff` or restore the verified backup.
 - A power loss can damage data that was being created but had not yet been confirmed with a `flush` (for example, a new folder whose directory entry reached the disk but whose contents did not). Simulated tests showed no damage to earlier confirmed data, but they do not replace real power cuts, internal disk caches or USB adapters.
 - Tolerant reading recovers readable content but cannot reconstruct lost sectors and does not cover directory or metadata errors. Resulting files and backups are incomplete, and unreadable ranges are replaced with zeros. A severely damaged disk can take a very long time; a tool such as `ddrescue` is more suitable for that case.
-- Windows and macOS: only `fx-core` and `fx-platform` were compiled in the source review described here. The mount layer (WinFsp, macFUSE) and programs depending on it were not compiled there, and nothing was run there. Windows cannot drop the cache or detect an external unmount.
+- Windows and macOS: only `fx-core` and `fx-platform` were compiled in the source review described here. The mount layer (WinFsp, macFUSE) and programs depending on it were not compiled there, and nothing was run there (that applies to that local review; today `ci.yml` is set up to build and test the whole workspace on all six platforms, and Actions shows the result). Windows cannot drop the cache or detect an external unmount.
 - The GUI was visually checked only with X11 on a virtual display, in light mode.
 - `.fxdiff` still requires the exact same disk size: an adapter that truncates the final incomplete sector reports a different size and is rejected. A `.fxdiff` created by this version is not opened by the previous version (identity changed), although this version opens files from the previous one.
 - `fsck --fix` and `recover` were tested only with images, simulated damage and fuzzing. Removing a folder from the tree loses its original names; this is intended for images or copies, not the only copy of the data.
 - Fuzzing of the `.fxdiff` reader gets only slightly beyond the header because every record contains a SHA-256 that a fuzzer cannot guess. Normal tests cover the rest.
-- The GUI does not repair (`fsck --fix`), recover deleted files (`recover`) or copy files with commands (`get`, `put`); those remain CLI-only.
+- Since December 26 the window repairs and its explorer makes folders, moves and renames. `new-image`, `rescue` and `diff undo` are still not in it.
+- **Fixed:** if a folder had entries left after its end marker, `put`, `mkdir` and `mv` could write over that marker and make an old entry with free clusters show up again. Those entries are now marked deleted when something is written where the end was.
+- **Behaviour change:** the first Ctrl+C during `get` or `put` now stops the copy and removes the file that was half way (before, they didn't notice it and a second Ctrl+C was needed, which killed the program).
 - The physical-drive validation sequence is in [PHYSICAL_DISK_TEST_PLAN.md](PHYSICAL_DISK_TEST_PLAN.md).
 
 ## Security and dependency review (1.0.0-rc.2)

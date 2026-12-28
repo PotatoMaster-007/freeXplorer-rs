@@ -1,10 +1,15 @@
 //! The windows that stop to ask something.
 
-use eframe::egui::{self, Button, Color32, CornerRadius, Frame, Key, Margin, RichText, Stroke, TextEdit};
+use std::path::PathBuf;
 
-use crate::app::{App, Modal};
+use eframe::egui::{self, Button, Color32, CornerRadius, Frame, Key, Margin, RichText, Stroke, TextEdit};
+use fx_core::fatx::{Proposal, Recoverability};
+
+use crate::app::{App, Modal, NameFor};
+use crate::jobs::Answer;
 use crate::model::{
-    BackupForm, CLUSTER_CHOICES, ChangesForm, ChangesStep, FormatForm, LabelForm, MountChoices, RestoreForm,
+    BackupForm, CLUSTER_CHOICES, ChangesForm, ChangesStep, FormatForm, LabelForm, MountChoices, RecoverForm,
+    RestoreForm,
 };
 use crate::theme::Palette;
 
@@ -13,6 +18,14 @@ enum Outcome {
     Open,
     Cancel,
     Accept,
+}
+
+/// What the window for deleted files decided this frame.
+enum RecoverAction {
+    Stay,
+    Close,
+    PutBack,
+    CopyTo(PathBuf),
 }
 
 /// What the window for the changes kept in try-out mode decided this frame.
@@ -75,6 +88,54 @@ pub fn modals(app: &mut App, ctx: &egui::Context) {
             Outcome::Cancel => None,
             Outcome::Accept => {
                 app.label_accepted(&form);
+                None
+            }
+        },
+        Modal::Recover(mut form) => match recover_window(ctx, &p, &mut form) {
+            RecoverAction::Stay => Some(Modal::Recover(form)),
+            RecoverAction::Close => None,
+            RecoverAction::PutBack => {
+                app.recover_in_place(*form);
+                None
+            }
+            RecoverAction::CopyTo(folder) => {
+                app.recover_to_folder(*form, folder);
+                None
+            }
+        },
+        Modal::Name { what, mut text } => match name_window(ctx, &p, &what, &mut text) {
+            Outcome::Open => Some(Modal::Name { what, text }),
+            Outcome::Cancel => None,
+            Outcome::Accept => {
+                app.explorer_name_accepted(what, text);
+                None
+            }
+        },
+        Modal::Checked {
+            key,
+            part_id,
+            title,
+            text,
+            repairable,
+        } => match checked_window(ctx, &p, &title, &text, repairable) {
+            Outcome::Open => Some(Modal::Checked {
+                key,
+                part_id,
+                title,
+                text,
+                repairable,
+            }),
+            Outcome::Cancel => None,
+            Outcome::Accept => {
+                app.ask_repair(key, part_id);
+                None
+            }
+        },
+        Modal::Repair { proposal, reply } => match repair_window(ctx, &p, &proposal) {
+            None => Some(Modal::Repair { proposal, reply }),
+            Some(answer) => {
+                // the job waits for exactly this
+                let _ = reply.send(answer);
                 None
             }
         },
@@ -218,6 +279,126 @@ fn notice(ctx: &egui::Context, p: &Palette, title: &str, text: &str, error: bool
         });
     });
     done || escape(ctx)
+}
+
+/// Asks for the name of a new folder or a new name. FATX is strict about them, so what is wrong
+/// is said while typing.
+fn name_window(ctx: &egui::Context, p: &Palette, what: &NameFor, text: &mut String) -> Outcome {
+    let mut outcome = Outcome::Open;
+    let title = match what {
+        NameFor::NewFolder => "New folder".to_string(),
+        NameFor::Rename(old) => format!("Rename {old}"),
+    };
+    dialog(ctx, p, 460.0, |ui| {
+        heading(ui, &title);
+        ui.add_space(8.0);
+        let field = ui.add(TextEdit::singleline(text).desired_width(f32::INFINITY));
+        let fine = fx_core::fatx::name::is_valid(text);
+        if !fine && !text.is_empty() {
+            muted(
+                ui,
+                p,
+                "1 to 42 letters, digits, spaces and the punctuation FATX allows.",
+            );
+        }
+        ui.add_space(14.0);
+        let entered = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+        if !entered && ui.memory(|m| m.focused().is_none()) {
+            field.request_focus();
+        }
+        button_row(ui, |ui| {
+            if ui.button("Cancel").clicked() {
+                outcome = Outcome::Cancel;
+            }
+            if accent_button(ui, p, "OK", fine) || (entered && fine) {
+                outcome = Outcome::Accept;
+            }
+        });
+    });
+    if matches!(outcome, Outcome::Open) && escape(ctx) {
+        outcome = Outcome::Cancel;
+    }
+    outcome
+}
+
+/// What a check found, with the way to repair it. `Accept` asks for the repair.
+fn checked_window(ctx: &egui::Context, p: &Palette, title: &str, text: &str, repairable: bool) -> Outcome {
+    let mut outcome = Outcome::Open;
+    dialog(ctx, p, 560.0, |ui| {
+        heading(ui, title);
+        ui.add_space(8.0);
+        egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+            ui.label(text);
+        });
+        ui.add_space(14.0);
+        button_row(ui, |ui| {
+            if ui.add(Button::new("OK").min_size(egui::vec2(80.0, 0.0))).clicked() {
+                outcome = Outcome::Cancel;
+            }
+            if ui.button("Copy").clicked() {
+                ui.ctx().copy_text(text.to_string());
+            }
+            if repairable && ui.button("Repair...").clicked() {
+                outcome = Outcome::Accept;
+            }
+        });
+    });
+    if matches!(outcome, Outcome::Open) && escape(ctx) {
+        outcome = Outcome::Cancel;
+    }
+    outcome
+}
+
+/// One question of a repair. None while it isn't answered. Escape does nothing here, so that no
+/// answer is given by accident.
+fn repair_window(ctx: &egui::Context, p: &Palette, proposal: &Proposal) -> Option<Answer> {
+    let mut answer = None;
+    dialog(ctx, p, 560.0, |ui| {
+        heading(ui, "Repair");
+        ui.add_space(8.0);
+        if !proposal.path.is_empty() {
+            ui.label(RichText::new(&proposal.path).monospace());
+        }
+        ui.label(&proposal.problem);
+        ui.add_space(8.0);
+        ui.label(RichText::new(&proposal.question).strong());
+        ui.add_space(4.0);
+        muted(
+            ui,
+            p,
+            if proposal.safe {
+                "Saying yes loses nothing that can still be read."
+            } else {
+                "Saying yes can lose data."
+            },
+        );
+        ui.add_space(14.0);
+        button_row(ui, |ui| {
+            if ui
+                .button("Stop")
+                .on_hover_text("Make no more changes. What was already accepted stays.")
+                .clicked()
+            {
+                answer = Some(Answer::Stop);
+            }
+            if ui
+                .button("All the safe ones")
+                .on_hover_text(
+                    "From here on, say yes to every fix that loses nothing and no to the rest, without asking",
+                )
+                .clicked()
+            {
+                answer = Some(Answer::Safe);
+            }
+            if ui.add(Button::new("No").min_size(egui::vec2(70.0, 0.0))).clicked() {
+                answer = Some(Answer::No);
+            }
+            if ui.add(Button::new("Yes").min_size(egui::vec2(70.0, 0.0))).clicked() {
+                answer = Some(Answer::Yes);
+            }
+        });
+    });
+    answer
 }
 
 fn confirm_line(ui: &mut egui::Ui, p: &Palette, phrase: &str, text: &mut String) {
@@ -627,6 +808,14 @@ fn mount_options_window(ctx: &egui::Context, p: &Palette, choices: &mut MountCho
 
                 if !cfg!(windows) {
                     ui.add_space(14.0);
+                    ui.checkbox(&mut choices.show_deleted, "Show deleted files (read-only)");
+                    under_checkbox(
+                        ui,
+                        p,
+                        "What can still be read of what was deleted shows up where it was, to copy it out, like fusefatx -r. How sure each one is, Recover... says. Untick \"Allow writing\" to use it.",
+                    );
+
+                    ui.add_space(14.0);
                     ui.label("Who the files belong to");
                     ui.horizontal(|ui| {
                         ui.label("Owner");
@@ -729,6 +918,106 @@ fn mount_folder_section(ui: &mut egui::Ui, p: &Palette, choices: &mut MountChoic
             });
         }
     }
+}
+
+fn recover_window(ctx: &egui::Context, p: &Palette, form: &mut RecoverForm) -> RecoverAction {
+    let mut action = RecoverAction::Stay;
+    dialog(ctx, p, 720.0, |ui| {
+        heading(ui, &form.heading());
+        for note in &form.info.found.notes {
+            muted(ui, p, note);
+        }
+        ui.add_space(8.0);
+
+        ui.horizontal(|ui| {
+            ui.label("Filter");
+            ui.add(TextEdit::singleline(&mut form.filter).desired_width(260.0));
+            if ui.button("Tick intact ones").clicked() {
+                form.choose_intact();
+            }
+            if ui.button("Untick all").clicked() {
+                form.choose_none();
+            }
+        });
+        ui.add_space(6.0);
+
+        let visible = form.visible();
+        let row_height = ui.spacing().interact_size.y;
+        Frame::new()
+            .fill(p.card)
+            .stroke(Stroke::new(1.0, p.border))
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(Margin::same(6))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                // only the rows on screen are drawn, a drive can have thousands of these
+                egui::ScrollArea::both()
+                    .max_height(280.0)
+                    .auto_shrink([false, true])
+                    .show_rows(ui, row_height, visible.len(), |ui, rows| {
+                        for &i in &visible[rows] {
+                            let entry = &form.info.found.entries[i];
+                            let size = if entry.is_folder {
+                                "<folder>".to_string()
+                            } else {
+                                fx_core::size::format(entry.size)
+                            };
+                            let when: String = entry.modified.to_string().replace('T', " ").chars().take(16).collect();
+                            let slash = if entry.is_folder { "\\" } else { "" };
+                            let line = format!("{:<9} {size:>9}  {when}  {}{slash}", entry.chances.name(), entry.path);
+                            let line = RichText::new(line).monospace();
+                            let line = match entry.chances {
+                                Recoverability::Intact => line,
+                                Recoverability::Lost => line.color(p.muted),
+                                _ => line.color(p.note),
+                            };
+                            let response = ui.add_enabled(
+                                RecoverForm::can_choose(entry),
+                                egui::Checkbox::new(&mut form.chosen[i], line),
+                            );
+                            if !entry.why.is_empty() {
+                                response.on_hover_text(&entry.why).on_disabled_hover_text(&entry.why);
+                            }
+                        }
+                    });
+            });
+        muted(ui, p, &format!("{} listed, {}", visible.len(), form.summary()));
+
+        ui.add_space(8.0);
+        ui.checkbox(
+            &mut form.uncertain,
+            "Allow putting back uncertain ones (scattered or contested)",
+        );
+        ui.add_space(6.0);
+        boxed(ui, p.card, p.border, &form.effect());
+        let problem = form.put_back_problem();
+        if let Some(problem) = &problem {
+            muted(ui, p, problem);
+        }
+
+        ui.add_space(14.0);
+        button_row(ui, |ui| {
+            if accent_button(ui, p, "Put back", problem.is_none()) {
+                action = RecoverAction::PutBack;
+            }
+            if ui
+                .add_enabled(form.chosen.contains(&true), Button::new("Copy to a folder..."))
+                .clicked()
+                && let Some(folder) = rfd::FileDialog::new()
+                    .set_title("Where to copy the deleted files")
+                    .pick_folder()
+            {
+                action = RecoverAction::CopyTo(folder);
+            }
+            if ui.button("Close").clicked() {
+                action = RecoverAction::Close;
+            }
+        });
+    });
+    if matches!(action, RecoverAction::Stay) && escape(ctx) {
+        action = RecoverAction::Close;
+    }
+    action
 }
 
 /// What can be done with the changes kept in try-out mode, in steps: what to do, then the questions
@@ -1022,5 +1311,32 @@ mod tests {
             .drop_without_applying_deltas();
             assert!(matches!(outcome, Some(Outcome::Open)));
         }
+    }
+
+    #[test]
+    fn the_name_check_and_repair_windows_draw_and_wait_for_a_click() {
+        let ctx = egui::Context::default();
+        let p = theme::palette(false);
+        let proposal = Proposal {
+            kind: fx_core::fatx::ProposalKind::FixSize,
+            path: "\\a.bin".into(),
+            problem: "The size is wrong.".into(),
+            question: "Change it?".into(),
+            safe: false,
+            alternative: false,
+        };
+        let mut name = "slot".to_string();
+        for _ in 0..3 {
+            ctx.run_ui(egui::RawInput::default(), |ui| {
+                let ctx = ui.ctx().clone();
+                let outcome = name_window(&ctx, &p, &NameFor::NewFolder, &mut name);
+                assert!(matches!(outcome, Outcome::Open));
+                let outcome = checked_window(&ctx, &p, "Check", "Warning: x", true);
+                assert!(matches!(outcome, Outcome::Open));
+                assert_eq!(repair_window(&ctx, &p, &proposal), None);
+            })
+            .drop_without_applying_deltas();
+        }
+        assert_eq!(name, "slot");
     }
 }

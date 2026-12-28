@@ -3,7 +3,7 @@
 [English](README.md) · **Español**
 
 Son objetivos de `cargo-fuzz` para las partes del programa que leen lo que escribió otra persona, o lo que contiene un disco
-dañado. Una entrada mala ahí nunca debe provocar un pánico, un cuelgue ni quedarse sin memoria. Cuatro de ellos son lo que el
+dañado. Una entrada mala ahí nunca debe provocar un pánico, un cuelgue ni quedarse sin memoria. Los cuatro cubren lo que el
 programa menos se fía:
 
 | objetivo | qué le da | qué ejercita |
@@ -33,6 +33,12 @@ que alguna vez hizo fallar un objetivo se queda en `seeds/` como regresión, com
 
 Un archivo que hizo fallar un objetivo lo guarda `cargo fuzz` en `artifacts/<objetivo>/`. Vuelve a ejecutarlo con
 `cargo fuzz run <objetivo> artifacts/<objetivo>/<archivo>`.
+
+## En GitHub Actions
+
+`.github/workflows/fuzz.yml` ejecuta los cuatro objetivos con un compilador nightly y AddressSanitizer (no usa el `-s none`
+de arriba): 60 segundos cada uno en los pull request que tocan el núcleo o el fuzzing, 600 cada semana y de 60 a 3600 si
+se lanza a mano.
 
 ## Qué ha encontrado
 

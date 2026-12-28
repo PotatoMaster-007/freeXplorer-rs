@@ -28,6 +28,16 @@ impl Geometry {
     }
 
     pub fn compute(partition_length: u64, sectors_per_cluster: u32) -> Result<Geometry> {
+        Self::compute_as(partition_length, sectors_per_cluster, false)
+    }
+
+    /// The same, but with 4 byte entries however few clusters there are, which is how a console
+    /// lays out the data partition of a USB drive.
+    pub fn compute_wide(partition_length: u64, sectors_per_cluster: u32) -> Result<Geometry> {
+        Self::compute_as(partition_length, sectors_per_cluster, true)
+    }
+
+    fn compute_as(partition_length: u64, sectors_per_cluster: u32, wide: bool) -> Result<Geometry> {
         if !Self::is_valid_sectors_per_cluster(sectors_per_cluster) {
             return Err(Error::fatx(
                 ErrorKind::NotFatx,
@@ -37,7 +47,7 @@ impl Geometry {
         let spc = sectors_per_cluster as u64;
         let sectors = partition_length / SECTOR_SIZE;
         let max_clusters = sectors / spc + 1;
-        let entry: u32 = if max_clusters < FAT16_LIMIT { 2 } else { 4 };
+        let entry: u32 = if !wide && max_clusters < FAT16_LIMIT { 2 } else { 4 };
         let fat_size = round_up(max_clusters * entry as u64, HEADER_SIZE);
         let data_offset = HEADER_SIZE + fat_size;
         let total = sectors * SECTOR_SIZE;
@@ -115,6 +125,14 @@ mod tests {
 
     // numbers taken from the example output of a public XTAF reader run on a real drive:
     // 16K clusters, 4 byte FAT entries, FAT of 59801600 bytes
+    #[test]
+    fn a_wide_table_has_32_bit_entries_whatever_the_size() {
+        assert_eq!(Geometry::compute(128 << 20, 0x20).unwrap().fat_entry_size, 2);
+        let wide = Geometry::compute_wide(128 << 20, 0x20).unwrap();
+        assert_eq!(wide.fat_entry_size, 4);
+        assert_eq!(wide.data_offset, HEADER_SIZE + wide.fat_size);
+    }
+
     #[test]
     fn matches_a_real_data_partition() {
         let g = Geometry::compute(244_943_675_392, 0x20).unwrap();

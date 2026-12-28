@@ -11,8 +11,9 @@ does, with the same code, so the two always agree. Drives are on the left and th
 the right. Pick a partition and press a button.
 .PP
 Opening a real drive needs administrator rights. On Windows the window asks for them once when it starts
-(\fB\-\-no\-elevate\fR skips that). On Linux and macOS start it with sudo, or on Linux give your user access to the
-drive with a udev rule (see \fBpackaging/70\-freexplorer\-rs.rules\fR). Files named on the command line are opened
+(\fB\-\-no\-elevate\fR skips that). On Linux start it as yourself: when a drive can't be opened, polkit asks for the
+password and \fBfreexplorer\-rs\-helper\fR opens it for the window (a polkit agent has to be running), or give your user
+access to the drive with a udev rule (see \fBpackaging/70\-freexplorer\-rs.rules\fR). On macOS start it with sudo. Files named on the command line are opened
 like ones loaded with \fBLoad backup...\fR. The drive the computer runs from, and any drive with drive letters or
 mounted file systems, can't be written to from the window.
 .SH BUTTONS
@@ -41,7 +42,7 @@ Show the selected partition as a drive (Windows) or a folder (Linux, macOS), sto
 which is never remembered.
 .TP
 .B Mount options...
-Where to mount it, try-out mode, shortening names longer than 42 characters, and who the files belong to with a permission mask.
+Where to mount it, try-out mode, showing deleted files (read-only), shortening names longer than 42 characters, and who the files belong to with a permission mask.
 What is chosen is remembered.
 .TP
 .B Try-out changes...
@@ -49,7 +50,8 @@ Shown while try-out mode is on, once the partitions are unmounted: \fBReview cha
 (\fBdiff apply\fR, after a verified backup) and \fBDiscard changes...\fR (\fBdiff discard\fR).
 .TP
 .B Check
-Look for damage in the selected partition (\fBfsck\fR without \fB\-\-fix\fR).
+Look for damage in the selected partition (\fBfsck\fR). When it finds something, \fBRepair...\fR puts it right, asking
+about each fix (\fBfsck \-\-fix\fR).
 .TP
 .B Label...
 Show or change the volume label, 15 characters at most (\fBlabel\fR). The partition has to be unmounted.
@@ -58,8 +60,8 @@ Show or change the volume label, 15 characters at most (\fBlabel\fR). The partit
 Erase the partitions that are ticked, or only the Xbox 1 Compatibility partition (\fBformat\fR). The disk's name has to be typed
 first. Not for USB drives.
 .PP
-Repairing a volume (\fBfsck \-\-fix\fR), looking for deleted files (\fBrecover\fR) and the file commands (\fBget\fR, \fBput\fR) are only in
-the command line program.
+\fIBrowse...\fR shows the folders of a partition without mounting it, copies files in and out (past unreadable parts if
+asked), deletes, renames and moves them, and makes folders.
 .SH FILES
 .TP
 .I settings.json

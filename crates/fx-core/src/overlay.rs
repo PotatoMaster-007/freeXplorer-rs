@@ -79,6 +79,18 @@ pub struct OverlayDevice {
     state: Mutex<State>,
 }
 
+/// The size of the blocks a changes file keeps.
+pub const BLOCK: u64 = CHUNK;
+
+/// What taking changes off a drive has to do.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct UndoPlan {
+    /// The numbers of the blocks that have to be copied back, in order.
+    pub restore: Vec<u64>,
+    /// Blocks that are as they were already.
+    pub already_original: usize,
+}
+
 /// Where a drive stands against the blocks a changes file would write. Each block is either as
 /// it was when the changes were kept, already as the changes make it, or something else.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -427,6 +439,25 @@ impl OverlayDevice {
         writable: bool,
         new_files: Scheme,
     ) -> io::Result<OverlayDevice> {
+        Self::open_checked(base, path, drive, writable, new_files, false)
+    }
+
+    /// Opens a changes file whose changes may be on the drive already, all or some of them, to
+    /// take them off again. Read-only.
+    pub fn open_for_undo(base: Device, path: impl AsRef<Path>, drive: &DriveIdentity) -> io::Result<OverlayDevice> {
+        Self::open_checked(base, path.as_ref(), drive, false, Scheme::V3, true)
+    }
+
+    /// `undoing` accepts a drive that no longer looks as it did because the changes are on it, as
+    /// long as every block the file touches is as it was or as the changes make it.
+    fn open_checked(
+        base: Device,
+        path: &Path,
+        drive: &DriveIdentity,
+        writable: bool,
+        new_files: Scheme,
+        undoing: bool,
+    ) -> io::Result<OverlayDevice> {
         if path.exists() && std::fs::canonicalize(path).ok() == std::fs::canonicalize(base.name()).ok() {
             return Err(bad("the changes file cannot be the base device or image"));
         }
@@ -523,14 +554,15 @@ impl OverlayDevice {
                         // stored, so before saying it is another drive the blocks are looked at
                         let complete = ((existing - HEADER) / RECORD) as usize;
                         let state = applied_state_of_file(&file, complete, base.as_ref())?;
-                        if state.is_fully_applied() {
+                        let taking_off = undoing && state.other == 0 && state.total > 0;
+                        if state.is_fully_applied() && !taking_off {
                             return Err(bad(format!(
                                 "{} was already applied to {}: everything it changes is on it. There is nothing left to do, it can be discarded",
                                 path.display(),
                                 base.name()
                             )));
                         }
-                        if !state.is_partly_applied() {
+                        if !state.is_partly_applied() && !taking_off {
                             return Err(bad(format!(
                                 "{} doesn't fit {}: what is stored on it at the places looked at to tell drives apart isn't what was there when the changes were kept. It's a different drive/image, or this one was written to since (by a console, or by applying these changes)",
                                 path.display(),
@@ -754,6 +786,113 @@ impl OverlayDevice {
         }
         target.flush()?;
         Ok(written)
+    }
+
+    /// Looks at what taking the changes off a drive would take: the blocks that are on it and
+    /// have to be copied back from the backup made before they were applied. Nothing is written.
+    ///
+    /// Every block is held to two things. The backup has to have in it exactly what was there
+    /// when the change was made, by its SHA-256. And the drive has to have either that or what
+    /// the change put there: anything else was written since, and copying the old block back
+    /// would undo that too.
+    pub fn plan_undo(&self, target: &dyn BlockDevice, backup: &dyn BlockDevice) -> io::Result<UndoPlan> {
+        for (what, device) in [("drive", target), ("backup", backup)] {
+            if device.len() != self.length {
+                return Err(bad(format!(
+                    "the {what} is not the same size as the drive the changes were made on"
+                )));
+            }
+        }
+        let state = self.lock();
+        let mut chunks: Vec<u64> = state.index.keys().copied().collect();
+        chunks.sort_unstable();
+        let mut plan = UndoPlan::default();
+        for chunk in chunks {
+            let meta = state.index.get(&chunk).expect("chunk came from index");
+            let (record_chunk, original_hash, data) = read_record(&state.file, meta.at)?;
+            if record_chunk != chunk || original_hash != meta.original_hash {
+                return Err(bad("changes file index does not match its record"));
+            }
+            if sha256(&read_chunk(backup, chunk)?) != original_hash {
+                return Err(bad(format!(
+                    "the backup doesn't have what was on the drive before these changes, at byte offset 0x{:X}. It has to be the backup made before they were first applied; one made while going on with an interrupted attempt already has part of them",
+                    chunk * CHUNK
+                )));
+            }
+            let current = read_chunk(target, chunk)?;
+            if sha256(&current) == original_hash {
+                plan.already_original += 1;
+            } else if current == data {
+                plan.restore.push(chunk);
+            } else {
+                return Err(bad(format!(
+                    "the drive has been written to since the changes were applied (byte offset 0x{:X}), so copying the old blocks back would undo that too. Nothing was written",
+                    chunk * CHUNK
+                )));
+            }
+        }
+        Ok(plan)
+    }
+
+    /// Copies the blocks of a plan from the backup to the drive, looking at each one again just
+    /// before. Stopping half way leaves every block either old or new, so it can be gone on with.
+    pub fn undo_on(&self, target: &dyn BlockDevice, backup: &dyn BlockDevice, plan: &UndoPlan) -> io::Result<u64> {
+        if !target.can_write() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "target device is read-only",
+            ));
+        }
+        let state = self.lock();
+        let mut written = 0u64;
+        let mut since_flush = 0u64;
+        for &chunk in &plan.restore {
+            let meta = state
+                .index
+                .get(&chunk)
+                .ok_or_else(|| bad("a block of the plan isn't in the changes file"))?;
+            let (_, original_hash, data) = read_record(&state.file, meta.at)?;
+            let old = read_chunk(backup, chunk)?;
+            if sha256(&old) != original_hash {
+                return Err(bad(format!("the backup changed while it was in use, at block {chunk}")));
+            }
+            let current = read_chunk(target, chunk)?;
+            if current == old {
+                continue;
+            }
+            if current != data {
+                return Err(bad(format!(
+                    "the drive changed at block {chunk} after it was looked at; stopping before it"
+                )));
+            }
+            let start = chunk * CHUNK;
+            let valid = (target.len() - start).min(CHUNK) as usize;
+            target.write_at(start, &old[..valid])?;
+            written += valid as u64;
+            since_flush += valid as u64;
+            if since_flush >= FLUSH_EVERY {
+                target.flush()?;
+                since_flush = 0;
+            }
+        }
+        target.flush()?;
+        Ok(written)
+    }
+
+    /// True if what is read from the drive at each of these blocks is what was there before the
+    /// changes.
+    pub fn are_original(&self, device: &dyn BlockDevice, chunks: &[u64]) -> io::Result<bool> {
+        let state = self.lock();
+        for chunk in chunks {
+            let meta = state
+                .index
+                .get(chunk)
+                .ok_or_else(|| bad("a block isn't in the changes file"))?;
+            if sha256(&read_chunk(device, *chunk)?) != meta.original_hash {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {

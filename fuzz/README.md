@@ -3,8 +3,8 @@
 **English** · [Español](README.es.md)
 
 These are `cargo-fuzz` targets for the parts of the program that read what somebody else wrote, or
-what a damaged drive holds. A bad input there must never panic, hang or run out of memory. Four of
-them are what the program trusts least:
+what a damaged drive holds. A bad input there must never panic, hang or run out of memory. The four
+targets cover what the program trusts least:
 
 | target | what it feeds | what it exercises |
 |---|---|---|
@@ -34,6 +34,12 @@ Every input that ever made a target fail stays in `seeds/` as a regression, such
 
 A file that made a target fail is kept by `cargo fuzz` in `artifacts/<target>/`. Run it again with
 `cargo fuzz run <target> artifacts/<target>/<file>`.
+
+## In GitHub Actions
+
+`.github/workflows/fuzz.yml` runs the four targets with a nightly compiler and AddressSanitizer (it doesn't use the
+`-s none` above): 60 seconds each on pull requests that touch the core or the fuzzing, 600 weekly and 60 to 3600 when
+started by hand.
 
 ## What it has found
 

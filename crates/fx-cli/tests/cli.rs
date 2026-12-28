@@ -1908,3 +1908,487 @@ fn recover_options_that_need_a_value_say_so() {
         assert!(r.err.contains(&format!("{flag} needs")), "{flag}: {}", r.err);
     }
 }
+
+#[test]
+fn recover_restore_puts_the_files_back_on_the_drive() {
+    let dir = TempDir::new().unwrap();
+    let (image, contents) = image_with_deleted(&dir, &["keep.bin"], &["gone.bin", "also gone.bin"]);
+
+    let r = exec(&["recover", s(&image), "--restore", "--path", "also"]);
+    assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+    assert!(r.out.contains("1 put back, 0 skipped"), "{}", r.out);
+    assert!(r.out.contains("checks without errors"), "{}", r.out);
+    let r = exec(&["ls", s(&image)]);
+    assert!(r.out.contains("also gone.bin"), "{}", r.out);
+    assert_eq!(r.out.matches("gone.bin").count(), 1, "{}", r.out);
+
+    let r = exec(&["recover", s(&image), "--restore"]);
+    assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+    let out = dir.path().join("back");
+    fs::create_dir(&out).unwrap();
+    for (name, data) in &contents {
+        let r = exec(&["get", s(&image), &format!("\\{name}"), s(&out)]);
+        assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+        assert_eq!(&fs::read(out.join(name)).unwrap(), data, "{name}");
+    }
+    assert_eq!(exec(&["fsck", s(&image)]).code, 0);
+}
+
+#[test]
+fn recover_restore_can_be_tried_in_a_changes_file_without_touching_the_image() {
+    let dir = TempDir::new().unwrap();
+    let (image, _) = image_with_deleted(&dir, &["keep.bin"], &["gone.bin"]);
+    let before = fs::read(&image).unwrap();
+    let diff = dir.path().join("try.fxdiff");
+    let r = exec(&["recover", s(&image), "--restore", "--diff", s(&diff)]);
+    assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+    assert_eq!(fs::read(&image).unwrap(), before, "the image changed");
+    let r = exec(&["diff", "list", s(&image), "--diff", s(&diff)]);
+    assert!(r.out.contains("gone.bin"), "{}{}", r.out, r.err);
+}
+
+#[test]
+fn recover_restore_refuses_options_that_dont_go_together() {
+    let dir = TempDir::new().unwrap();
+    let image = volume_image(&dir, "v.img");
+    let out = dir.path().join("out");
+    for args in [
+        vec!["recover", s(&image), "--restore", "--extract", s(&out)],
+        vec!["recover", s(&image), "--uncertain"],
+    ] {
+        let r = exec(&args);
+        assert_eq!(r.code, 2, "{args:?} {}{}", r.out, r.err);
+    }
+}
+
+/// A file of this computer to put on a volume.
+fn local(dir: &TempDir, name: &str, data: &[u8]) -> PathBuf {
+    let path = dir.path().join(name);
+    fs::write(&path, data).unwrap();
+    path
+}
+
+#[test]
+fn info_json_says_what_the_drive_is_and_what_is_on_each_partition() {
+    let dir = TempDir::new().unwrap();
+    let image = volume_image(&dir, "v.img");
+    let r = exec(&["info", s(&image), "--usage", "--json"]);
+    assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+    assert!(r.out.starts_with("{\n") && r.out.ends_with("}\n"), "{}", r.out);
+    for expected in [
+        "\"kind\": \"partition_image\"",
+        "\"state\": \"ok\"",
+        "\"format\": \"XTAF\"",
+        "\"offset\": 0",
+        "\"used_bytes\": ",
+        "\"volumes_found\": null",
+    ] {
+        assert!(r.out.contains(expected), "{expected} in {}", r.out);
+    }
+}
+
+#[test]
+fn fsck_json_has_the_findings_the_counts_and_what_a_repair_did() {
+    let dir = TempDir::new().unwrap();
+    let image = volume_image(&dir, "v.img");
+    let file = local(&dir, "a.bin", &[7; 100_000]);
+    assert_eq!(exec(&["put", s(&image), s(&file), "\\"]).code, 0);
+    let r = exec(&["fsck", s(&image), "--json"]);
+    assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+    assert!(r.out.contains("\"result\": \"clean\""), "{}", r.out);
+    assert!(r.out.contains("\"repair\": null"), "{}", r.out);
+
+    // the entry says the file is longer than the clusters it has
+    let mut bytes = fs::read(&image).unwrap();
+    let at = bytes.windows(5).position(|w| w == b"a.bin").unwrap() - 2;
+    bytes[at + 0x30..at + 0x34].copy_from_slice(&900_000u32.to_be_bytes());
+    fs::write(&image, bytes).unwrap();
+
+    let r = exec(&["fsck", s(&image), "--json"]);
+    assert_eq!(r.code, 1, "{}{}", r.out, r.err);
+    assert!(r.out.contains("\"result\": \"errors\""), "{}", r.out);
+    assert!(r.out.contains("\"severity\": \"error\""), "{}", r.out);
+    assert!(r.out.contains("\\\\a.bin"), "{}", r.out);
+
+    let r = exec(&["fsck", s(&image), "--fix", "--auto", "--json"]);
+    assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+    assert!(
+        r.out.starts_with("{\n"),
+        "nothing may come before the document: {}",
+        r.out
+    );
+    assert!(r.out.contains("\"fixed\": 1"), "{}", r.out);
+    assert!(r.out.contains("\"accepted\": true"), "{}", r.out);
+}
+
+#[test]
+fn diff_list_json_lists_what_was_added_changed_and_removed() {
+    let dir = TempDir::new().unwrap();
+    let image = volume_image(&dir, "v.img");
+    let old = local(&dir, "old.bin", b"old");
+    let new = local(&dir, "new.bin", b"newer");
+    assert_eq!(exec(&["put", s(&image), s(&old), "\\"]).code, 0);
+    let diff = dir.path().join("t.fxdiff");
+    assert_eq!(exec(&["put", s(&image), s(&new), "\\", "--diff", s(&diff)]).code, 0);
+    assert_eq!(exec(&["rm", s(&image), "\\old.bin", "--diff", s(&diff)]).code, 0);
+
+    let r = exec(&["diff", "list", s(&image), "--diff", s(&diff), "--json"]);
+    assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+    assert!(r.out.starts_with("{\n"), "{}", r.out);
+    for expected in [
+        "\"change\": \"added\"",
+        "\"path\": \"\\\\new.bin\"",
+        "\"change\": \"removed\"",
+        "\"path\": \"\\\\old.bin\"",
+        "\"size_bytes\": 5",
+    ] {
+        assert!(r.out.contains(expected), "{expected} in {}", r.out);
+    }
+}
+
+#[test]
+fn json_and_questions_dont_go_together() {
+    let dir = TempDir::new().unwrap();
+    let image = volume_image(&dir, "v.img");
+    let r = exec(&["fsck", s(&image), "--fix", "--json"]);
+    assert_eq!(r.code, 2, "{}{}", r.out, r.err);
+    assert!(r.out.is_empty(), "{}", r.out);
+}
+
+/// An image with two folders, changes kept in try-out mode (a file added to `\A` and one
+/// deleted) and applied behind a backup.
+fn applied_changes(dir: &TempDir) -> (PathBuf, PathBuf, PathBuf, Vec<u8>) {
+    let image = volume_image(dir, "v.img");
+    let old = local(dir, "old.bin", &[3; 40_000]);
+    let other = local(dir, "other.bin", &[5; 20_000]);
+    for (file, folder) in [(&old, "\\A"), (&other, "\\B")] {
+        assert_eq!(exec(&["mkdir", s(&image), folder]).code, 0);
+        assert_eq!(exec(&["put", s(&image), s(file), folder]).code, 0);
+    }
+    let before = fs::read(&image).unwrap();
+    let diff = dir.path().join("t.fxdiff");
+    let new = local(dir, "new.bin", &[9; 70_000]);
+    assert_eq!(exec(&["put", s(&image), s(&new), "\\A", "--diff", s(&diff)]).code, 0);
+    assert_eq!(exec(&["rm", s(&image), "\\A\\old.bin", "--diff", s(&diff)]).code, 0);
+    let backup = dir.path().join("before.bak");
+    let r = exec(&["diff", "apply", s(&image), s(&diff), s(&backup), "--yes"]);
+    assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+    assert_ne!(fs::read(&image).unwrap(), before);
+    (image, diff, backup, before)
+}
+
+#[test]
+fn diff_undo_leaves_the_drive_as_it_was_and_the_changes_can_be_applied_again() {
+    let dir = TempDir::new().unwrap();
+    let (image, diff, backup, before) = applied_changes(&dir);
+
+    let r = exec(&["diff", "undo", s(&image), s(&diff), s(&backup), "--yes"]);
+    assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+    assert!(r.out.contains("Undone"), "{}", r.out);
+    assert!(r.out.contains("0 error(s)"), "{}", r.out);
+    assert_eq!(fs::read(&image).unwrap(), before);
+
+    let r = exec(&["diff", "undo", s(&image), s(&diff), s(&backup), "--yes"]);
+    assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+    assert!(r.out.contains("nothing to undo"), "{}", r.out);
+
+    let again = dir.path().join("again.bak");
+    let r = exec(&["diff", "apply", s(&image), s(&diff), s(&again), "--yes"]);
+    assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+}
+
+#[test]
+fn diff_undo_goes_on_from_where_it_was_stopped() {
+    let dir = TempDir::new().unwrap();
+    let (image, diff, backup, before) = applied_changes(&dir);
+    // as if only the first changed block had been copied back
+    let mut bytes = fs::read(&image).unwrap();
+    let saved = fs::read(&backup).unwrap();
+    let first = bytes
+        .chunks(4096)
+        .zip(saved.chunks(4096))
+        .position(|(now, old)| now != old)
+        .unwrap()
+        * 4096;
+    bytes[first..first + 4096].copy_from_slice(&saved[first..first + 4096]);
+    fs::write(&image, bytes).unwrap();
+
+    let r = exec(&["diff", "undo", s(&image), s(&diff), s(&backup), "--yes"]);
+    assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+    assert!(r.out.contains("1 are as they were already"), "{}", r.out);
+    assert_eq!(fs::read(&image).unwrap(), before);
+}
+
+#[test]
+fn diff_undo_refuses_a_drive_that_was_written_to_since() {
+    let dir = TempDir::new().unwrap();
+    let (image, diff, backup, _) = applied_changes(&dir);
+    let later = local(&dir, "later.bin", &[1; 30_000]);
+    assert_eq!(exec(&["put", s(&image), s(&later), "\\"]).code, 0);
+    let written = fs::read(&image).unwrap();
+
+    let r = exec(&["diff", "undo", s(&image), s(&diff), s(&backup), "--yes"]);
+    assert_eq!(r.code, 1, "{}{}", r.out, r.err);
+    assert!(
+        r.err.contains("written to since") || r.err.contains("can't use"),
+        "{}",
+        r.err
+    );
+    assert_eq!(fs::read(&image).unwrap(), written);
+}
+
+#[test]
+fn diff_undo_sees_what_was_written_outside_the_changed_blocks() {
+    let dir = TempDir::new().unwrap();
+    let (image, diff, backup, _) = applied_changes(&dir);
+    // an entry in a folder the changes never touched now points at the clusters of the file
+    // they added: no changed block is different, and taking them off would leave it pointing
+    // at free clusters
+    let mut bytes = fs::read(&image).unwrap();
+    let entry = |bytes: &[u8], name: &[u8]| bytes.windows(name.len()).position(|w| w == name).unwrap() - 2;
+    let added = entry(&bytes, b"new.bin");
+    let untouched = entry(&bytes, b"other.bin");
+    let added_entry: [u8; 8] = bytes[added + 0x2C..added + 0x34].try_into().unwrap();
+    bytes[untouched + 0x2C..untouched + 0x34].copy_from_slice(&added_entry);
+    fs::write(&image, &bytes).unwrap();
+
+    let r = exec(&["diff", "undo", s(&image), s(&diff), s(&backup), "--yes"]);
+    assert_eq!(r.code, 1, "{}{}", r.out, r.err);
+    assert!(r.err.contains("something else on it was written"), "{}", r.err);
+    assert_eq!(fs::read(&image).unwrap(), bytes);
+}
+
+#[test]
+fn diff_undo_refuses_a_backup_that_isnt_from_before_the_changes() {
+    let dir = TempDir::new().unwrap();
+    let (image, diff, _, _) = applied_changes(&dir);
+    let after = dir.path().join("after.bak");
+    fs::copy(&image, &after).unwrap();
+    let now = fs::read(&image).unwrap();
+
+    let r = exec(&["diff", "undo", s(&image), s(&diff), s(&after), "--yes"]);
+    assert_eq!(r.code, 1, "{}{}", r.out, r.err);
+    assert!(r.err.contains("backup doesn't have"), "{}", r.err);
+    assert_eq!(fs::read(&image).unwrap(), now);
+}
+
+#[test]
+fn rescue_copies_a_drive_keeps_a_map_and_the_image_can_be_restored() {
+    let dir = TempDir::new().unwrap();
+    let image = volume_image(&dir, "v.img");
+    let file = local(&dir, "a.bin", &[7; 100_000]);
+    assert_eq!(exec(&["put", s(&image), s(&file), "\\"]).code, 0);
+    let out = dir.path().join("rescued.img");
+    let map = dir.path().join("rescued.img.map");
+
+    let r = exec(&["rescue", s(&image), s(&out), "--reverse", "--retries", "2"]);
+    assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+    assert!(r.out.contains("All of"), "{}", r.out);
+    assert_eq!(fs::read(&out).unwrap(), fs::read(&image).unwrap());
+    assert!(map.is_file());
+
+    let r = exec(&["rescue", s(&image), s(&out)]);
+    assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+    assert!(r.out.contains("going on"), "{}", r.out);
+
+    let target = volume_image(&dir, "other.img");
+    let r = exec(&["restore", s(&out), s(&target), "--yes"]);
+    assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+    assert_eq!(fs::read(&target).unwrap(), fs::read(&image).unwrap());
+}
+
+#[test]
+fn rescue_refuses_to_write_over_a_file_and_says_what_it_doesnt_understand() {
+    let dir = TempDir::new().unwrap();
+    let image = volume_image(&dir, "v.img");
+    let taken = local(&dir, "taken.img", b"keep me");
+    let r = exec(&["rescue", s(&image), s(&taken)]);
+    assert_ne!(r.code, 0, "{}{}", r.out, r.err);
+    assert_eq!(fs::read(&taken).unwrap(), b"keep me");
+
+    let r = exec(&["rescue", s(&image), s(&dir.path().join("x.img")), "--retries", "lots"]);
+    assert_eq!(r.code, 2, "{}{}", r.out, r.err);
+}
+
+#[test]
+fn info_says_what_the_security_sector_says_about_the_drive() {
+    use std::io::{Seek, SeekFrom, Write};
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("hdd.img");
+    assert_eq!(exec(&["new-image", s(&path), "--size", "6G"]).code, 0);
+    let mut file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+    for (at, bytes) in [
+        (0x2000u64, &b"5VP1ABCD            "[..]),
+        (0x2014, b"0002BSM1"),
+        (0x201C, b"ST9250315AS"),
+        (0x2058, &(((6u64 << 30) / 512) as u32).to_le_bytes()),
+    ] {
+        file.seek(SeekFrom::Start(at)).unwrap();
+        file.write_all(bytes).unwrap();
+    }
+    drop(file);
+
+    let r = exec(&["info", s(&path)]);
+    assert_eq!(r.code, 0, "{}", r.err);
+    for part in [
+        "ST9250315AS",
+        "0002BSM1",
+        "5VP1ABCD",
+        "12582912 (6 GB)",
+        "logo      none",
+        "signature none",
+    ] {
+        assert!(r.out.contains(part), "{part}: {}", r.out);
+    }
+    let r = exec(&["info", s(&path), "--json"]);
+    assert!(r.out.contains("\"model\": \"ST9250315AS\""), "{}", r.out);
+    assert!(r.out.contains("\"firmware\": \"0002BSM1\""), "{}", r.out);
+    assert!(r.out.contains("\"usb\": null"), "{}", r.out);
+}
+
+#[test]
+fn info_says_who_set_a_usb_drive_up_and_how_fast_it_was() {
+    use std::io::{Seek, SeekFrom, Write};
+    let dir = TempDir::new().unwrap();
+    let stick = usb_stick(&dir);
+    let mut first = fs::OpenOptions::new()
+        .write(true)
+        .open(stick.join("Xbox360").join("Data0000"))
+        .unwrap();
+    for (at, bytes) in [
+        (0x228u64, &[0xABu8; 20][..]),
+        (0x23C, &0x228u32.to_be_bytes()),
+        (0x248, &14_000u16.to_be_bytes()),
+        (0x24A, &6_500u16.to_be_bytes()),
+    ] {
+        first.seek(SeekFrom::Start(at)).unwrap();
+        first.write_all(bytes).unwrap();
+    }
+    drop(first);
+
+    let r = exec(&["info", s(&stick)]);
+    assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+    assert!(r.out.contains("set up by an Xbox 360 console"), "{}", r.out);
+    assert!(r.out.contains(&"AB".repeat(20)), "{}", r.out);
+    assert!(r.out.contains("read 14000 KB/s, write 6500 KB/s"), "{}", r.out);
+
+    let r = exec(&["info", s(&stick), "--json"]);
+    assert!(r.out.contains("\"configured_by\": \"console\""), "{}", r.out);
+    assert!(r.out.contains("\"read_speed_kb_s\": 14000"), "{}", r.out);
+}
+
+#[test]
+fn fsck_without_the_fat_still_shows_what_the_folders_hold() {
+    use std::io::{Seek, SeekFrom, Write};
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("damaged.img");
+    let note = dir.path().join("note.txt");
+    fs::write(&note, b"hello").unwrap();
+    assert_eq!(exec(&["new-image", s(&path), "--size", "64M", "--partition"]).code, 0);
+    assert_eq!(exec(&["mkdir", s(&path), "\\Saves"]).code, 0);
+    assert_eq!(exec(&["put", s(&path), s(&note), "\\Saves\\note.txt"]).code, 0);
+    // the whole start of the FAT is wiped, every chain with it
+    let mut file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+    file.seek(SeekFrom::Start(0x1000)).unwrap();
+    file.write_all(&[0u8; 0x1000]).unwrap();
+    drop(file);
+
+    let full = exec(&["fsck", s(&path)]);
+    assert_eq!(full.code, 1, "{}", full.out);
+
+    for flag in ["--no-fat", "-f"] {
+        let r = exec(&["fsck", s(&path), flag]);
+        assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+        assert!(r.out.contains("2 folders, 1 files"), "{}", r.out);
+        assert!(r.out.contains("only its first cluster was read"), "{}", r.out);
+        assert!(r.out.contains("The FAT wasn't checked"), "{}", r.out);
+    }
+    let r = exec(&["fsck", s(&path), "-f", "--json"]);
+    assert!(r.out.contains("\"fat_checked\": false"), "{}", r.out);
+    // nothing to repair with, so the two don't go together
+    let r = exec(&["fsck", s(&path), "-f", "--fix", "--yes"]);
+    assert_eq!(r.code, 2, "{}", r.err);
+}
+
+#[test]
+fn format_with_no_given_beforehand_shows_the_plan_and_writes_nothing() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("hdd.img");
+    fs::File::create(&path).unwrap().set_len(6 << 30).unwrap();
+    for flag in ["--no", "-n"] {
+        let r = exec(&["format", s(&path), "--all", flag]);
+        assert_eq!(r.code, 1, "{}{}", r.out, r.err);
+        assert!(r.out.contains("Content"), "{}", r.out);
+        assert!(r.out.contains("nothing was changed"), "{}", r.out);
+        assert!(!r.out.contains("Type yes"), "{}", r.out);
+    }
+    // still blank
+    let after = exec(&["info", s(&path)]).out;
+    assert!(!after.contains("XTAF"), "{after}");
+    assert_eq!(exec(&["format", s(&path), "--all", "--no", "--yes"]).code, 2);
+}
+
+#[test]
+fn recover_and_mount_take_the_same_choices_about_how_to_guess() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("vol.img");
+    let note = dir.path().join("note.txt");
+    fs::write(&note, b"hello").unwrap();
+    assert_eq!(exec(&["new-image", s(&path), "--size", "64M", "--partition"]).code, 0);
+    assert_eq!(exec(&["put", s(&path), s(&note), "\\note.txt"]).code, 0);
+    assert_eq!(exec(&["rm", s(&path), "\\note.txt"]).code, 0);
+
+    let r = exec(&["recover", s(&path), "--by-date", "--leaked-as-free"]);
+    assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+    assert!(r.out.contains("note.txt"), "{}", r.out);
+    assert!(r.out.contains("their dates decided"), "{}", r.out);
+    let r = exec(&["recover", s(&path), "--leaked-as-free", "--no-leaked-chains"]);
+    assert_eq!(r.code, 2, "{}", r.err);
+    // they say how to guess what is deleted, which a mount only does when asked to show it
+    let r = exec(&["mount", s(&path), "--by-date"]);
+    assert_eq!(r.code, 2, "{}", r.err);
+    assert!(r.err.contains("--deleted"), "{}", r.err);
+}
+
+#[test]
+fn a_console_cache_with_a_volume_in_it_is_read_and_not_written() {
+    use std::io::{Read, Seek, SeekFrom, Write};
+    let dir = TempDir::new().unwrap();
+    let cache = dir.path().join("cache.img");
+    let note = dir.path().join("note.txt");
+    fs::write(&note, b"hello").unwrap();
+    assert_eq!(exec(&["new-image", s(&cache), "--size", "2G", "--partition"]).code, 0);
+    assert_eq!(exec(&["put", s(&cache), s(&note), "\\cached.txt"]).code, 0);
+
+    // a hard drive with only Content formatted, and that volume put where its system cache is
+    let drive = dir.path().join("hdd.img");
+    fs::File::create(&drive).unwrap().set_len(6 << 30).unwrap();
+    let r = exec(&["format", s(&drive), "--partitions", "content", "--yes"]);
+    assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+    let mut start = vec![0u8; 8 << 20];
+    fs::File::open(&cache).unwrap().read_exact(&mut start).unwrap();
+    let mut file = fs::OpenOptions::new().write(true).open(&drive).unwrap();
+    file.seek(SeekFrom::Start(0x80000)).unwrap();
+    file.write_all(&start).unwrap();
+    drop(file);
+
+    let r = exec(&["info", s(&drive)]);
+    assert!(r.out.contains("read-only (console cache)"), "{}", r.out);
+    assert!(exec(&["info", s(&drive), "--json"]).out.contains("\"read_only\": true"));
+    let r = exec(&["ls", s(&drive), "syscache"]);
+    assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+    assert!(r.out.contains("cached.txt"), "{}", r.out);
+    assert_eq!(exec(&["fsck", s(&drive), "syscache"]).code, 0);
+    // naming no partition still means the drive's one, not the cache
+    assert!(!exec(&["ls", s(&drive)]).out.contains("cached.txt"));
+
+    for command in [
+        vec!["put", s(&drive), "syscache", s(&note), "\\new.txt"],
+        vec!["rm", s(&drive), "syscache", "\\cached.txt"],
+        vec!["fsck", s(&drive), "syscache", "--fix", "--yes"],
+    ] {
+        let r = exec(&command);
+        assert_ne!(r.code, 0, "{command:?}: {}", r.out);
+        assert!(r.err.contains("only opened for reading"), "{command:?}: {}", r.err);
+    }
+}

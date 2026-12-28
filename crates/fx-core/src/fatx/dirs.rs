@@ -317,6 +317,32 @@ impl FatxVolume {
         Ok(())
     }
 
+    /// The entries in the first cluster of a folder, without asking the FAT where it goes on.
+    /// None when that can't be read either.
+    pub(super) fn list_first_cluster(&mut self, directory: NodeId) -> Result<Option<Vec<NodeId>>> {
+        let first = self.nodes[directory.0].first_cluster;
+        if !(1..=self.geometry.cluster_count).contains(&first) {
+            return Ok(None);
+        }
+        let mut map = ClusterMap::new();
+        map.append(first);
+        self.nodes[directory.0].map = Some(map);
+        self.nodes[directory.0].children = None;
+        let first_new_node = self.nodes.len();
+        match self.load_listing_contents(directory) {
+            Ok(()) => Ok(Some(self.child_ids(directory)?)),
+            Err(err) => {
+                self.nodes.truncate(first_new_node);
+                // what is cached would look like the whole folder to whoever asks next
+                self.nodes[directory.0].map = None;
+                match err {
+                    Error::Fatx { .. } => Ok(None),
+                    other => Err(other),
+                }
+            }
+        }
+    }
+
     fn load_listing(&mut self, directory: NodeId) -> Result<()> {
         self.ensure_map(directory)?;
         let first_new_node = self.nodes.len();
@@ -481,6 +507,13 @@ impl FatxVolume {
     }
 
     pub(super) fn attach(&mut self, parent: NodeId, id: NodeId, slot: usize) -> Result<()> {
+        // an entry written where the end was must be followed by the end, or by entries that are
+        // deleted, or whatever was left behind there would show up again
+        let sealed = if slot == self.nodes[parent.0].children.as_ref().unwrap().slots.len() {
+            self.seal_after(parent, slot)?
+        } else {
+            0
+        };
         self.nodes[id.0].parent = Some(parent);
         self.nodes[id.0].slot = slot;
         let key = Listing::key(&self.nodes[id.0].name);
@@ -491,7 +524,29 @@ impl FatxVolume {
             listing.slots[slot] = Some(id);
         }
         listing.by_name.insert(key, id);
+        let length = listing.slots.len();
+        listing.slots.resize(length + sealed, None);
         self.write_entry(id)
+    }
+
+    /// Marks as deleted whatever follows `slot` in a directory up to the next end, and says how
+    /// many entries that was. Their names, sizes and clusters stay, to be found again.
+    fn seal_after(&mut self, directory: NodeId, slot: usize) -> Result<usize> {
+        let capacity =
+            (self.listing(directory).clusters.len() * self.entries_per_cluster).min(MAX_ENTRIES_PER_DIRECTORY);
+        let mut sealed = 0;
+        for next in slot + 1..capacity {
+            let offset = self.slot_offset(directory, next);
+            let mut marker = [0u8; 1];
+            self.device.read_at(offset, &mut marker)?;
+            match marker[0] {
+                0 | 0xFF => break,
+                0xE5 => {}
+                _ => self.device.write_at(offset, &[0xE5])?,
+            }
+            sealed += 1;
+        }
+        Ok(sealed)
     }
 
     /// Takes a node out of its parent's listing and marks the slot deleted on disk.

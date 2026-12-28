@@ -1,0 +1,22 @@
+#!/bin/sh
+# What the AppImage runs. Without arguments it is the window; "cli" runs the command line tool.
+here="$(dirname "$(readlink -f "$0")")"
+
+case "${1:-}" in
+    # the window uses this to have a disk opened through pkexec, see fx_platform::helper
+    --freexplorer-helper)
+        shift
+        exec "$here/usr/bin/freexplorer-rs-helper" "$@"
+        ;;
+    cli)
+        shift
+        exec "$here/usr/bin/freexplorer-rs" "$@"
+        ;;
+esac
+
+# a link to the AppImage that is named like the command line tool is the command line tool
+if [ "$(basename "${ARGV0:-$0}")" = "freexplorer-rs" ]; then
+    exec "$here/usr/bin/freexplorer-rs" "$@"
+fi
+
+exec "$here/usr/bin/freexplorer-rs-gui" "$@"

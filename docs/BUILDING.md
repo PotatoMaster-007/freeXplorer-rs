@@ -18,7 +18,7 @@ WinFsp is loaded when you mount and isn't needed to start the program or for any
 ## Building
 
 ```
-git clone https://github.com/AlvaroEPena/freeXplorer-rs
+git clone https://github.com/YOUR-USERNAME/freeXplorer-rs   # your fork
 cd freeXplorer-rs
 cargo build --release
 ```
@@ -52,10 +52,80 @@ install -Dm644 man/es/man1/freexplorer-rs-gui.1 ~/.local/share/man/es/man1/freex
 `/usr/local/share/man/man1` (and `/usr/local/share/man/es/man1`) with `sudo` to install for every user. With
 `LANG=es_ES.UTF-8`, `man freexplorer-rs` shows the Spanish page.
 
+### Arch Linux (PKGBUILD)
+
+`packaging/arch/PKGBUILD` makes the package `freexplorer-rs-git` (the latest commit of the repository). It installs the two
+programs in `/usr/bin`, the helper in `/usr/lib/freexplorer-rs`, the polkit action, the menu entry, the icon, the manual and the
+documentation.
+
+From a clone, without editing anything (what is committed is built, not loose changes):
+
+```
+sudo pacman -S --needed base-devel git rust
+cd packaging/arch
+FREEXPLORER_REPO="file://$(git rev-parse --show-toplevel)" makepkg -si
+```
+
+If you use `rustup`, don't install `rust`: the two packages conflict and `rustup` will do. `makepkg --nocheck` skips the tests.
+Remove it with `sudo pacman -R freexplorer-rs-git`.
+
+**Publishing it in the AUR.** The AUR is a git repository of its own per package, with only `PKGBUILD` and `.SRCINFO`:
+
+1. In `PKGBUILD`, change `TU-USUARIO` to the owner of your repository and put your name on the `Maintainer` line.
+2. With your SSH key registered in your AUR account:
+
+```
+git clone ssh://aur@aur.archlinux.org/freexplorer-rs-git.git aur-freexplorer
+cp packaging/arch/PKGBUILD aur-freexplorer/
+cd aur-freexplorer
+makepkg -si                              # checks that it builds from your repository
+makepkg --printsrcinfo > .SRCINFO
+git add PKGBUILD .SRCINFO
+git commit -m "First version"
+git push
+```
+
+`.SRCINFO` has to be made again whenever `PKGBUILD` changes.
+
+### AppImage
+
+Every `v*` tag publishes an AppImage for x86_64 and one for ARM64. Building one yourself needs Rust, `curl` and `sha256sum`:
+
+```
+packaging/appimage/build-appimage.sh
+```
+
+It builds the programs and leaves `dist/freeXplorer-rs-<version>-<arch>.AppImage` with its `.sha256`. The first time it downloads
+`appimagetool` and the AppImage runtime, at pinned versions checked by SHA-256. `BIN_DIR=folder` uses programs built already.
+
+An AppImage only runs where glibc is at least as new as on the machine that built it (the *Releases* ones need 2.35). It carries
+no OpenGL, Wayland, X11 or FUSE: it uses the system's (`fusermount3` to start and to mount).
+
+| how it is run | what it is |
+|---|---|
+| `./freeXplorer-rs-...AppImage` | the window |
+| `./freeXplorer-rs-...AppImage cli <command>` | the command line tool |
+| a link to the AppImage named `freexplorer-rs` | the command line tool |
+
 ### Running without root (Linux)
 
+For the window the easiest way is **polkit**: opening a drive your user can't read starts, with `pkexec`, a small program,
+`freexplorer-rs-helper`, which checks that the drive is the one the window means (size, serial, model), that it isn't the system's
+and, for writing, that nothing is mounted from it; opens it, hands the open file to the window and ends. The window never runs as
+root.
+
+- It needs polkit and an **authentication agent** in the session, which shows the password window. GNOME and KDE have one; on
+  Hyprland and other window managers install and start one (for instance `hyprpolkitagent`).
+- The Arch package, the AppImage and the *Releases* `tar.gz` include the helper. Built by hand it is
+  `target/release/freexplorer-rs-helper`: it has to be next to the window or in `../lib/freexplorer-rs/`.
+- `packaging/io.github.freexplorer-rs.policy` (in `/usr/share/polkit-1/actions/`) makes the password be remembered for a few
+  minutes. It only applies to the helper installed in `/usr/lib/freexplorer-rs/`; without it polkit still asks, with a general
+  message and without remembering.
+- The command line tool doesn't use it.
+
+
 Opening a real drive needs permission on its device file (`/dev/sdb`), and root has it. You don't have to run the whole
-window as root for that: give a group access to the one drive you use, add yourself to it, and start the window or the
+window as root for that. The other way, which also serves the command line tool, is udev: give a group access to the one drive you use, add yourself to it, and start the window or the
 command line as yourself. Neither asks for more on Linux. `packaging/70-freexplorer-rs.rules` is a template, with
 every rule commented out on purpose. The short version:
 
@@ -76,7 +146,7 @@ mount folder that is yours.
 
 ## Checking your build
 
-These three are what has to pass before a change is done, and all three pass on this version (Rust 1.100 on Linux):
+These three are what has to pass before a change is done, and, according to the [change log](../CHANGES_REVIEW.md), all three pass (Rust 1.100 on Linux):
 
 ```
 cargo fmt --all -- --check
@@ -84,7 +154,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-The tests are a few hundred. Some are worth knowing about:
+There are more than five hundred tests. Some are worth knowing about:
 
 - `fx-core` has a simulated drive that only takes 4096-byte-sector accesses (`StrictSectors`) and counts any that aren't
   aligned, and runs formatting, files, `fsck`, `put` and `get`, backups and try-out changes through it. The command line
@@ -104,10 +174,9 @@ to open in a browser.
 **Fuzzing.** `fuzz/` has `cargo-fuzz` targets for the scanner, the volume reader and repair, the changes-file reader
 and the settings reader. See [fuzz/README.md](../fuzz/README.md).
 
-**Other systems.** The source-review record also notes that `fx-core` and `fx-platform` were compiled for
-`x86_64-pc-windows-msvc` and `aarch64-apple-darwin` with `cargo check --target`. That historical check did not compile the
-mount crate. The fork CI now compiles the full workspace on Windows x86_64 and ARM64; the release workflow attempts full
-macOS builds with macFUSE installed. Those are build checks, not runtime tests.
+**Other systems.** CI checks, lints and tests the whole workspace on Linux, Windows and macOS (x86_64 and ARM64),
+installing macFUSE first on macOS. The tests that mount through FUSE skip themselves where there is no `/dev/fuse`. Look
+in the Actions tab to see whether your branch passes: that does not replace using the program by hand on each system.
 
 **On real hardware.** The tests use image files and simulated drives.
 [PHYSICAL_DISK_TEST_PLAN.md](../PHYSICAL_DISK_TEST_PLAN.md) lists what still has to be tried on a real drive, in a
@@ -119,11 +188,11 @@ The repository has four workflows under `.github/workflows/`. On a fork, enable 
 
 | Workflow | Trigger | Checks or output |
 |---|---|---|
-| `ci.yml` | Push, pull request or manual run | Linux x86_64 runs `cargo fmt`, Clippy, workspace tests and fuzz-manifest formatting. Linux ARM64 and Windows x86_64/ARM64 compile the full workspace and test targets. macOS checks `fx_core` and `fx_platform`; it does not run the macFUSE mount layer. |
-| `fuzz.yml` | Weekly schedule or manual run | Runs four `cargo-fuzz` targets for bounded 60-second sessions. Crash inputs are uploaded as artifacts for 14 days when available. |
-| `release.yml` | Push a `v*` tag | Builds six CLI/GUI archives for Linux x86_64/ARM64, Windows x86_64/ARM64, macOS Intel and Apple silicon. Each archive has a SHA-256 checksum and is attached to a GitHub Release. |
+| `ci.yml` | Push, pull request or manual run | On Linux, Windows and macOS (x86_64 and ARM64): `cargo check`, Clippy, workspace tests and a command-line smoke test. Formatting (workspace and fuzzing) on Linux x86_64 only. |
+| `fuzz.yml` | Pull requests touching the core or the fuzzing, weekly schedule or manual run | Four `cargo-fuzz` targets with AddressSanitizer: 60 s each on pull requests, 600 s weekly and 60 to 3600 s by hand. The corpus is kept 7 days and crashing inputs 30. |
+| `release.yml` | Push a `v*` tag | Builds six CLI/GUI archives for Linux x86_64/ARM64, Windows x86_64/ARM64, macOS Intel and Apple silicon, and the Linux x86_64 and ARM64 AppImages (in an Ubuntu 22.04 container). Each file has a SHA-256 checksum and is attached to a GitHub Release. |
 
-The fork's next candidate is `1.0.0-rc.2`; the corresponding tag is `v1.0.0-rc.2`. The `v` belongs to the Git tag, not the Cargo workspace version. The release workflow checks that both versions match and marks tags containing a hyphen as pre-releases. Do not reuse the already published `v1.0.0-rc.1` tag.
+The fork's next candidate is `1.0.0-rc.3`; the corresponding tag is `v1.0.0-rc.3`. The `v` belongs to the Git tag, not the Cargo workspace version. The release workflow checks that both versions match and marks tags containing a hyphen as pre-releases. Do not reuse the already published `v1.0.0-rc.1` tag.
 
 Both Linux release builds use Ubuntu 24.04 (glibc 2.39), so they may not run on distributions with older glibc. Windows executables are not Authenticode-signed; macOS binaries are not code-signed or notarized. Windows may require the Visual C++ Redistributable; WinFsp is needed only for mounting. Linux needs FUSE 3 for mounting, and macOS needs compatible macFUSE components. A successful build does not validate runtime mounting, physical-disk writes or console recognition. Follow the [physical-drive test plan](../PHYSICAL_DISK_TEST_PLAN.md).
 
@@ -143,7 +212,7 @@ Both Linux release builds use Ubuntu 24.04 (glibc 2.39), so they may not run on 
 
 | crate | what it is |
 |---|---|
-| `crates/fx-core` | the block devices, the FATX volume (`fatx/`: reading, writing, `check`, `repair`, `undelete`), the formatter, the Xbox 360 drive layout and scanner, backups, copying and the try-out changes file (`overlay.rs`). It doesn't know which operating system it's on |
+| `crates/fx-core` | the block devices, the FATX volume (`fatx/`: reading, writing, `check`, `repair`, `undelete`), the formatter, the Xbox 360 drive and USB stick layouts and scanner (`usb.rs`), backups, copying and extracting files (`transfer.rs`, `extract.rs`), rescuing failing drives (`rescue.rs`) and try-out changes (`overlay.rs`, `changes.rs`). It doesn't know which operating system it's on |
 | `crates/fx-platform` | finds and opens the real disks (Windows, Linux, macOS), installs the mounting driver, and ties a drive to a changes file |
 | `crates/fx-mount` | connects a volume to WinFsp, or to FUSE on Linux and macOS |
 | `crates/fx-cli` | the `freexplorer-rs` command |

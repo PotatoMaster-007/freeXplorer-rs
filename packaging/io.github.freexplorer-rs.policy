@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!--
+  What polkit asks when the window wants a disk opened. It goes in /usr/share/polkit-1/actions.
+  The path below has to be where the helper is installed, change it for another prefix.
+-->
+<policyconfig>
+  <vendor>freeXplorer-rs</vendor>
+  <icon_name>freexplorer-rs</icon_name>
+
+  <action id="io.github.freexplorer-rs.open-disk">
+    <description>Open a disk for freeXplorer-rs</description>
+    <description xml:lang="es">Abrir un disco para freeXplorer-rs</description>
+    <message>freeXplorer-rs needs permission to open a disk</message>
+    <message xml:lang="es">freeXplorer-rs necesita permiso para abrir un disco</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/freexplorer-rs/freexplorer-rs-helper</annotate>
+  </action>
+</policyconfig>

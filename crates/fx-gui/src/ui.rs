@@ -51,7 +51,21 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
             top: 14,
             bottom: 6,
         }))
-        .show(ui, |ui| partitions(app, ui));
+        .show(ui, |ui| {
+            // another drive picked, or this one gone, closes the explorer
+            if app
+                .explorer
+                .as_ref()
+                .is_some_and(|e| app.selected.as_deref() != Some(e.key.as_str()))
+            {
+                app.explorer = None;
+            }
+            if app.explorer.is_some() {
+                crate::explorer::panel(app, ui);
+            } else {
+                partitions(app, ui);
+            }
+        });
 }
 
 fn card(p: &Palette) -> Frame {
@@ -75,8 +89,10 @@ fn toolbar(app: &mut App, ui: &mut egui::Ui) {
     let can_unmount = !busy && part.is_some_and(|p| p.is_mounted());
     let can_open = part.is_some_and(|p| p.is_mounted());
     let can_check = !busy && part.is_some_and(|p| p.can_mount());
-    let can_label = !busy && part.is_some_and(|p| p.can_mount() && !p.is_mounted());
-    let can_changes = !busy && part.is_some_and(|p| p.can_mount()) && app.mount_choices.changes_path().is_some();
+    // nothing is ever written to a console cache
+    let can_write = part.is_some_and(|p| p.can_mount() && !p.detected.read_only());
+    let can_label = !busy && can_write && part.is_some_and(|p| !p.is_mounted());
+    let can_changes = !busy && can_write && app.mount_choices.changes_path().is_some();
     // a USB drive's files aren't laid out like a hard drive, which is what formatting would do
     let can_format = !busy
         && app
@@ -161,6 +177,20 @@ fn toolbar(app: &mut App, ui: &mut egui::Ui) {
             }
             if ui.add_enabled(can_label, Button::new("Label...")).clicked() {
                 app.label_selected();
+            }
+            if ui
+                .add_enabled(can_label, Button::new("Browse..."))
+                .on_hover_text("See the folders, copy files in and out and delete, without mounting")
+                .clicked()
+            {
+                app.open_explorer();
+            }
+            if ui
+                .add_enabled(can_label, Button::new("Recover..."))
+                .on_hover_text("Look for deleted files, copy them out or put them back")
+                .clicked()
+            {
+                app.recover_selected();
             }
         });
     });

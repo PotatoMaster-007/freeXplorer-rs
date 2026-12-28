@@ -18,7 +18,7 @@ WinFsp se carga al montar y no hace falta para arrancar el programa ni para nada
 ## Compilar
 
 ```
-git clone https://github.com/AlvaroEPena/freeXplorer-rs
+git clone https://github.com/TU-USUARIO/freeXplorer-rs   # tu fork
 cd freeXplorer-rs
 cargo build --release
 ```
@@ -52,10 +52,81 @@ install -Dm644 man/es/man1/freexplorer-rs-gui.1 ~/.local/share/man/es/man1/freex
 `/usr/local/share/man/man1` (y `/usr/local/share/man/es/man1`) con `sudo` para instalarlo para todos los usuarios. Con
 `LANG=es_ES.UTF-8`, `man freexplorer-rs` muestra la página en español.
 
+### Arch Linux (PKGBUILD)
+
+`packaging/arch/PKGBUILD` crea el paquete `freexplorer-rs-git` (el último commit del repositorio). Instala los dos programas en
+`/usr/bin`, el ayudante en `/usr/lib/freexplorer-rs`, la acción de polkit, el menú, el icono, el manual y la documentación.
+
+Desde un clon, sin editar nada (se compila lo que está en commit, no los cambios sueltos):
+
+```
+sudo pacman -S --needed base-devel git rust
+cd packaging/arch
+FREEXPLORER_REPO="file://$(git rev-parse --show-toplevel)" makepkg -si
+```
+
+Si usas `rustup` no instales `rust`: los dos paquetes chocan y `rustup` ya sirve. `makepkg --nocheck` se salta las pruebas. Se
+desinstala con `sudo pacman -R freexplorer-rs-git`.
+
+**Publicarlo en AUR.** AUR es un repositorio git aparte por paquete, con solo el `PKGBUILD` y el `.SRCINFO`:
+
+1. En `PKGBUILD`, cambia `TU-USUARIO` por el dueño de tu repositorio y pon tu nombre en la línea `Maintainer`.
+2. Con tu clave SSH registrada en tu cuenta de AUR:
+
+```
+git clone ssh://aur@aur.archlinux.org/freexplorer-rs-git.git aur-freexplorer
+cp packaging/arch/PKGBUILD aur-freexplorer/
+cd aur-freexplorer
+makepkg -si                              # comprueba que compila desde tu repositorio
+makepkg --printsrcinfo > .SRCINFO
+git add PKGBUILD .SRCINFO
+git commit -m "Primera versión"
+git push
+```
+
+El `.SRCINFO` hay que volver a generarlo cada vez que cambie el `PKGBUILD`.
+
+### AppImage
+
+Cada etiqueta `v*` publica una AppImage para x86_64 y otra para ARM64. Para crearla en tu equipo hacen falta Rust, `curl` y
+`sha256sum`:
+
+```
+packaging/appimage/build-appimage.sh
+```
+
+Compila los programas y deja `dist/freeXplorer-rs-<versión>-<arquitectura>.AppImage` con su `.sha256`. La primera vez descarga
+`appimagetool` y el *runtime* de AppImage, en versiones fijadas y comprobando su SHA-256. Con `BIN_DIR=carpeta` usa programas ya
+compilados.
+
+La AppImage solo funciona en sistemas con una glibc igual o más nueva que la del equipo donde se compiló (las de *Releases* usan
+2.35). No lleva dentro OpenGL, Wayland, X11 ni FUSE: usa los del sistema (`fusermount3` para arrancar y para montar).
+
+| cómo se ejecuta | qué es |
+|---|---|
+| `./freeXplorer-rs-...AppImage` | la ventana |
+| `./freeXplorer-rs-...AppImage cli <comando>` | la línea de comandos |
+| un enlace a la AppImage llamado `freexplorer-rs` | la línea de comandos |
+
 ### Usarlo sin root (Linux)
 
+Para la ventana lo más sencillo es **polkit**: al abrir un disco que tu usuario no puede leer, arranca con `pkexec` un programa
+pequeño, `freexplorer-rs-helper`, que comprueba que el disco es el que la ventana dice (tamaño, serie, modelo), que no es el del
+sistema y, para escribir, que no tiene nada montado; lo abre, le pasa el archivo abierto a la ventana y termina. La ventana nunca
+se ejecuta como root.
+
+- Necesita polkit y un **agente de autenticación** en la sesión, que es el que muestra la ventana de la contraseña. GNOME y KDE
+  traen uno; en Hyprland u otros gestores de ventanas hay que instalarlo y arrancarlo (por ejemplo `hyprpolkitagent`).
+- El paquete de Arch, la AppImage y el `tar.gz` de *Releases* ya incluyen el ayudante. Compilando a mano queda en
+  `target/release/freexplorer-rs-helper`: tiene que estar junto a la ventana o en `../lib/freexplorer-rs/`.
+- `packaging/io.github.freexplorer-rs.policy` (en `/usr/share/polkit-1/actions/`) hace que la contraseña se recuerde unos
+  minutos. Solo vale para el ayudante instalado en `/usr/lib/freexplorer-rs/`; sin ella polkit pregunta igual, con un texto
+  genérico y sin recordarla.
+- La línea de comandos no lo usa.
+
+
 Abrir un disco real necesita permiso sobre su archivo de dispositivo (`/dev/sdb`), y root lo tiene. No hace falta ejecutar
-toda la ventana como root por eso: da acceso a un grupo al único disco que usas, añádete a él y arranca la ventana o la
+toda la ventana como root por eso. La otra forma, que sirve también para la línea de comandos, es udev: da acceso a un grupo al único disco que usas, añádete a él y arranca la ventana o la
 línea de comandos como tu usuario. En Linux ninguna pide más. `packaging/70-freexplorer-rs.rules` es una plantilla, con todas
 las reglas comentadas a propósito. La versión corta:
 
@@ -76,7 +147,7 @@ sistemas de archivos montados, que toma por un disco del PC. `list --scan` solo 
 
 ## Comprobar tu compilación
 
-Estas tres son lo que tiene que pasar para dar un cambio por hecho, y las tres pasan en esta versión (Rust 1.100 en Linux):
+Estas tres son lo que tiene que pasar para dar un cambio por hecho, y, según el [registro de cambios](../../CHANGES_REVIEW.es.md), las tres pasan (Rust 1.100 en Linux):
 
 ```
 cargo fmt --all -- --check
@@ -105,10 +176,9 @@ abrir en el navegador.
 **Fuzzing.** `fuzz/` tiene objetivos de `cargo-fuzz` para el escáner, el lector de volúmenes y la reparación, el lector de
 archivos de cambios y el lector de preferencias. Mira [fuzz/README.es.md](../../fuzz/README.es.md).
 
-**Otros sistemas.** El registro de la revisión del código también indica que `fx-core` y `fx-platform` se compilaron para
-`x86_64-pc-windows-msvc` y `aarch64-apple-darwin` con `cargo check --target`. Esa comprobación histórica no compiló el
-crate de montaje. El CI del fork ahora compila el workspace completo en Windows x86_64 y ARM64; el workflow de Release
-intenta compilaciones completas de macOS con macFUSE instalado. Son comprobaciones de compilación, no pruebas en ejecución.
+**Otros sistemas.** El CI compila, pasa Clippy y ejecuta las pruebas de todo el workspace en Linux, Windows y macOS
+(x86_64 y ARM64), y en macOS instala antes macFUSE. Las pruebas que montan por FUSE se saltan solas donde no hay
+`/dev/fuse`. Mira en la pestaña Actions si tu rama pasa: eso no sustituye usar el programa a mano en cada sistema.
 
 **Con hardware real.** Las pruebas usan archivos de imagen y unidades simuladas.
 [PHYSICAL_DISK_TEST_PLAN.md](../../PHYSICAL_DISK_TEST_PLAN.md) lista lo que todavía hay que probar con un disco real, en un
@@ -120,11 +190,11 @@ El repositorio tiene cuatro workflows en `.github/workflows/`. En un fork, activ
 
 | Workflow | Cuándo se ejecuta | Comprobaciones o resultado |
 |---|---|---|
-| `ci.yml` | Push, pull request o ejecución manual | Linux x86_64 ejecuta `cargo fmt`, Clippy, las pruebas del workspace y el formato del manifiesto de fuzzing. Linux ARM64 y Windows x86_64/ARM64 compilan el workspace y los objetivos de prueba. macOS comprueba `fx_core` y `fx_platform`; no ejecuta la capa de montaje macFUSE. |
-| `fuzz.yml` | Programación semanal o ejecución manual | Ejecuta cuatro objetivos `cargo-fuzz` durante sesiones limitadas de 60 segundos. Si hay entradas que provocan fallos, se suben como artefactos durante 14 días. |
-| `release.yml` | Al subir una etiqueta `v*` | Compila seis paquetes CLI/GUI para Linux x86_64/ARM64, Windows x86_64/ARM64, macOS Intel y Apple Silicon. Cada paquete incluye una suma SHA-256 y se adjunta a una GitHub Release. |
+| `ci.yml` | Push, pull request o ejecución manual | En Linux, Windows y macOS (x86_64 y ARM64): `cargo check`, Clippy, pruebas del workspace y prueba rápida de la línea de comandos. El formato (workspace y fuzzing) solo en Linux x86_64. |
+| `fuzz.yml` | Pull request que toque el núcleo o el fuzzing, programación semanal o ejecución manual | Cuatro objetivos `cargo-fuzz` con AddressSanitizer: 60 s cada uno en pull request, 600 s cada semana y de 60 a 3600 s a mano. El corpus se guarda 7 días y las entradas que provocan fallos, 30. |
+| `release.yml` | Al subir una etiqueta `v*` | Compila seis paquetes CLI/GUI para Linux x86_64/ARM64, Windows x86_64/ARM64, macOS Intel y Apple Silicon, y las AppImage de Linux x86_64 y ARM64 (en un contenedor Ubuntu 22.04). Cada archivo tiene su suma SHA-256 y se adjunta a una GitHub Release. |
 
-La siguiente candidata del fork es `1.0.0-rc.2`; la etiqueta correspondiente es `v1.0.0-rc.2`. La `v` forma parte de la etiqueta de Git, no de la versión del workspace Cargo. El workflow comprueba que ambas versiones coincidan y marca como pre-release las etiquetas que contienen un guion. No reutilices la etiqueta `v1.0.0-rc.1`, que ya está publicada.
+La siguiente candidata del fork es `1.0.0-rc.3`; la etiqueta correspondiente es `v1.0.0-rc.3`. La `v` forma parte de la etiqueta de Git, no de la versión del workspace Cargo. El workflow comprueba que ambas versiones coincidan y marca como pre-release las etiquetas que contienen un guion. No reutilices la etiqueta `v1.0.0-rc.1`, que ya está publicada.
 
 Las dos compilaciones de Linux usan Ubuntu 24.04 (glibc 2.39), por lo que podrían no funcionar en distribuciones con una glibc anterior. Los ejecutables de Windows no tienen firma Authenticode; los binarios de macOS no están firmados ni notarizados. Windows puede necesitar el Visual C++ Redistributable; WinFsp solo hace falta para montar. Linux necesita FUSE 3 y macOS necesita componentes macFUSE compatibles para montar. Una compilación correcta no valida el montaje en tiempo de ejecución, las escrituras en discos físicos ni el reconocimiento por la consola. Sigue el [plan de pruebas con discos físicos](../../PHYSICAL_DISK_TEST_PLAN.md).
 
@@ -144,7 +214,7 @@ Las dos compilaciones de Linux usan Ubuntu 24.04 (glibc 2.39), por lo que podrí
 
 | crate | qué es |
 |---|---|
-| `crates/fx-core` | los dispositivos de bloques, el volumen FATX (`fatx/`: lectura, escritura, `check`, `repair`, `undelete`), el formateador, la estructura y el escáner de discos Xbox 360, las copias de seguridad, la copia de archivos y el archivo de cambios de prueba (`overlay.rs`). No sabe en qué sistema operativo está |
+| `crates/fx-core` | los dispositivos de bloques, el volumen FATX (`fatx/`: lectura, escritura, `check`, `repair`, `undelete`), el formateador, la estructura y el escáner de discos Xbox 360 y de memorias USB (`usb.rs`), las copias de seguridad, la copia y extracción de archivos (`transfer.rs`, `extract.rs`), el rescate de discos que fallan (`rescue.rs`) y los cambios de prueba (`overlay.rs`, `changes.rs`). No sabe en qué sistema operativo está |
 | `crates/fx-platform` | encuentra y abre los discos reales (Windows, Linux, macOS), instala el controlador de montaje y ata un disco a un archivo de cambios |
 | `crates/fx-mount` | conecta un volumen con WinFsp, o con FUSE en Linux y macOS |
 | `crates/fx-cli` | el comando `freexplorer-rs` |

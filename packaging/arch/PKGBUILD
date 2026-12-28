@@ -1,0 +1,91 @@
+# Maintainer: TU NOMBRE <tu-correo@ejemplo.com>
+#
+# freeXplorer-rs built from the latest commit of its repository.
+#
+# Before building it, or publishing it in the AUR, change TU-USUARIO below to the owner of your
+# repository. To build from a clone on this computer instead, without changing anything:
+#
+#   FREEXPLORER_REPO="file://$(git rev-parse --show-toplevel)" makepkg -si
+#
+# What is built is what is committed, not what is only in the working folder.
+
+pkgname=freexplorer-rs-git
+pkgver=1.0.0rc.3.r0.g0000000
+pkgrel=1
+pkgdesc='Browse, back up, repair and mount Xbox 360 (FATX/XTAF) drives, with a command line tool and a window'
+arch=('x86_64' 'aarch64')
+_repo="${FREEXPLORER_REPO:-https://github.com/TU-USUARIO/freeXplorer-rs.git}"
+url="${_repo%.git}"
+license=('GPL-3.0-only')
+depends=(
+  'gcc-libs'
+  'glibc'
+  'fuse3'              # to mount
+  'hicolor-icon-theme'
+  # the window loads these when it starts
+  'libglvnd'
+  'libx11'
+  'libxcursor'
+  'libxi'
+  'libxkbcommon'
+  'wayland'
+)
+optdepends=(
+  'polkit: let the window open a drive without running as root'
+  'hyprpolkitagent: the password window of polkit on Hyprland'
+  'xdg-desktop-portal: the file choosers of the window'
+)
+makedepends=('cargo' 'git')
+provides=('freexplorer-rs')
+conflicts=('freexplorer-rs')
+options=('!lto')
+source=("freexplorer-rs::git+$_repo")
+sha256sums=('SKIP')
+
+pkgver() {
+  cd freexplorer-rs
+  local version
+  version=$(awk -F'"' '/^\[workspace\.package\]/ { w = 1; next } /^\[/ { w = 0 }
+    w && /^version = / { print $2; exit }' Cargo.toml)
+  # without the "-", pacman takes 1.0.0rc.3 as older than 1.0.0, which it is
+  printf '%s.r%s.g%s' "${version//-/}" "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
+}
+
+prepare() {
+  cd freexplorer-rs
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/^host: //p')"
+}
+
+build() {
+  cd freexplorer-rs
+  export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
+  cargo build --frozen --release -p freexplorer-rs -p freexplorer-rs-gui -p fx_platform
+}
+
+check() {
+  cd freexplorer-rs
+  export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
+  cargo test --frozen --workspace
+}
+
+package() {
+  cd freexplorer-rs
+  local doc="$pkgdir/usr/share/doc/freexplorer-rs"
+
+  install -Dm755 -t "$pkgdir/usr/bin" target/release/freexplorer-rs target/release/freexplorer-rs-gui
+  # where the window looks for it, and where the polkit action says it is
+  install -Dm755 -t "$pkgdir/usr/lib/freexplorer-rs" target/release/freexplorer-rs-helper
+  install -Dm644 -t "$pkgdir/usr/share/polkit-1/actions" packaging/io.github.freexplorer-rs.policy
+
+  install -Dm644 -t "$pkgdir/usr/share/applications" packaging/freexplorer-rs-gui.desktop
+  install -Dm644 crates/fx-gui/assets/icon.png \
+    "$pkgdir/usr/share/icons/hicolor/256x256/apps/freexplorer-rs.png"
+  install -Dm644 -t "$pkgdir/usr/share/man/man1" man/freexplorer-rs.1 man/freexplorer-rs-gui.1
+  install -Dm644 -t "$pkgdir/usr/share/man/es/man1" \
+    man/es/man1/freexplorer-rs.1 man/es/man1/freexplorer-rs-gui.1
+
+  install -Dm644 -t "$doc" README.md README.es.md packaging/70-freexplorer-rs.rules
+  cp -r --no-preserve=mode docs "$doc/"
+  install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" LICENSE THIRD-PARTY.txt
+}

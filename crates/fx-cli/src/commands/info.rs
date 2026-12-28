@@ -1,17 +1,24 @@
 use fx_core::fatx::{Flavor, FsckReport, Proposal, ProposalKind, Repairs, Severity};
 use fx_core::size;
-use fx_core::xbox360::scanner::{self, DetectedPartition, DriveKind};
+use fx_core::usb::{ConfiguredBy, UsbHeader};
+use fx_core::xbox360::scanner::{self, DetectedPartition, DriveKind, DriveScan};
+use fx_core::xbox360::security::{self, SecuritySector};
 
 use super::read_line;
 use crate::args::Args;
+use crate::json::Json;
 use crate::target::{Session, Target, TargetOptions, describe, split_partition};
 use crate::{CliError, Context, Outcome, say};
 
 pub fn list(args: &[String], ctx: &mut Context) -> Outcome {
     let a = Args::parse(args, &[])?;
-    a.reject_unknown(&["scan"])?;
+    a.reject_unknown(&["scan", "json"])?;
 
     let disks = fx_platform::list_disks();
+    if a.has("json") {
+        say!(ctx, "{}", list_json(&disks, a.has("scan")).pretty());
+        return Ok(0);
+    }
     if disks.is_empty() {
         say!(ctx, "No physical disks found.");
         return Ok(0);
@@ -55,6 +62,58 @@ pub fn list(args: &[String], ctx: &mut Context) -> Outcome {
     Ok(0)
 }
 
+/// What `list --json` prints. Disks are only looked into with `--scan` and the rights to do it.
+fn list_json(disks: &[fx_platform::DiskInfo], wanted: bool) -> Json {
+    let elevated = fx_platform::is_elevated();
+    let scanning = wanted && elevated;
+    let disks: Vec<Json> = disks
+        .iter()
+        .map(|d| {
+            let (mut kind, mut error) = (None, None);
+            if scanning && !d.is_system {
+                match fx_platform::open_disk(d, false)
+                    .map_err(Into::into)
+                    .and_then(|dev| scanner::scan(dev.as_ref()))
+                {
+                    Ok(scan) => kind = Some(kind_code(scan.kind)),
+                    Err(err) => error = Some(err.to_string()),
+                }
+            }
+            Json::Object(vec![
+                ("target", format!("disk:{}", d.id).into()),
+                ("path", d.path.to_string().into()),
+                ("model", d.model.as_str().into()),
+                ("bus", d.bus.as_str().into()),
+                ("removable", d.removable.into()),
+                ("size_bytes", d.length.into()),
+                ("sector_size", u64::from(d.sector_size).into()),
+                ("physical_sector_size", u64::from(d.physical_sector_size).into()),
+                ("system_disk", d.is_system.into()),
+                ("mounted_file_systems", d.has_volumes.into()),
+                ("kind", kind.into()),
+                ("error", error.into()),
+            ])
+        })
+        .collect();
+    Json::Object(vec![
+        ("elevated", elevated.into()),
+        ("scanned", scanning.into()),
+        ("disks", Json::Array(disks)),
+    ])
+}
+
+/// The names scripts can rely on for what a drive turned out to be.
+fn kind_code(kind: DriveKind) -> &'static str {
+    match kind {
+        DriveKind::Xbox360Drive => "hard_drive",
+        DriveKind::SinglePartition => "partition_image",
+        DriveKind::MemoryUnit => "memory_unit",
+        DriveKind::Devkit => "devkit",
+        DriveKind::UsbDrive => "usb_drive",
+        DriveKind::Unknown => "unknown",
+    }
+}
+
 /// A line of `list`: what the disk is, how it is addressed, and the notes about it.
 fn disk_line(d: &fx_platform::DiskInfo, note: &str) -> String {
     format!("disk:{:<3} {}  {}{note}", d.id, d.display(), d.sectors_text())
@@ -62,12 +121,18 @@ fn disk_line(d: &fx_platform::DiskInfo, note: &str) -> String {
 
 pub fn info(args: &[String], ctx: &mut Context) -> Outcome {
     let a = Args::parse(args, &TargetOptions::values(&[]))?;
-    a.reject_unknown(&TargetOptions::known(&["usage", "find-volumes"]))?;
+    a.reject_unknown(&TargetOptions::known(&["usage", "find-volumes", "json"]))?;
     let spec = a.require(0, "target (disk:N, an image file or a USB drive's folder)")?;
     let opts = TargetOptions::from_args(&a)?;
 
     let target = Target::open_with(spec, false, false, &opts)?;
     let scan = scanner::scan(target.device.as_ref())?;
+
+    if a.has("json") {
+        let json = info_json(&target, &scan, a.has("usage"), a.has("find-volumes"))?;
+        say!(ctx, "{}", json.pretty());
+        return Ok(0);
+    }
 
     say!(ctx, "{}", target.description);
     if let Some(disk) = &target.disk {
@@ -87,6 +152,12 @@ pub fn info(args: &[String], ctx: &mut Context) -> Outcome {
             ""
         }
     );
+    if let Some(sector) = security::read(target.device.as_ref())? {
+        say_security(ctx, &sector);
+    }
+    if let Some(header) = &target.usb_header {
+        say_usb(ctx, header);
+    }
     say!(ctx);
 
     if a.has("find-volumes") {
@@ -117,7 +188,7 @@ pub fn info(args: &[String], ctx: &mut Context) -> Outcome {
         "size"
     );
     for p in &scan.partitions {
-        let state = state_of(&target, p, a.has("usage"));
+        let state = inspect(&target, p, a.has("usage")).text();
         say!(
             ctx,
             "  {:<10} {:<22} {:<14} {:<10} {}",
@@ -129,6 +200,68 @@ pub fn info(args: &[String], ctx: &mut Context) -> Outcome {
         );
     }
     Ok(0)
+}
+
+/// What the security sector says the drive is.
+fn say_security(ctx: &mut Context, sector: &SecuritySector) {
+    let shown = |text: &str| {
+        if text.is_empty() {
+            "(blank)".to_string()
+        } else {
+            text.to_string()
+        }
+    };
+    say!(ctx, "  security sector:");
+    say!(ctx, "    model     {}", shown(&sector.model));
+    say!(ctx, "    firmware  {}", shown(&sector.firmware));
+    say!(ctx, "    serial    {}", shown(&sector.serial));
+    say!(
+        ctx,
+        "    sectors   {} ({})",
+        sector.claimed_length / 512,
+        size::format(sector.claimed_length)
+    );
+    let logo = match &sector.logo {
+        Some(logo) => format!(
+            "{} bytes{}, {} the hash the sector keeps",
+            logo.length,
+            if logo.is_png { " (PNG)" } else { "" },
+            if logo.matches { "has" } else { "does not have" }
+        ),
+        None => "none".to_string(),
+    };
+    say!(ctx, "    logo      {logo}");
+    say!(ctx, "    logo hash {}", security::hex(&sector.logo_hash));
+    let signature = if sector.signature.iter().all(|&b| b == 0) {
+        "none".to_string()
+    } else {
+        format!(
+            "256 bytes starting {}, not checked",
+            security::hex(&sector.signature[..8])
+        )
+    };
+    say!(ctx, "    signature {signature}");
+}
+
+/// What a USB drive's `Data0000` says. The signature over it isn't checked.
+fn say_usb(ctx: &mut Context, header: &UsbHeader) {
+    let by = match header.configured_by() {
+        ConfiguredBy::Console => "an Xbox 360 console",
+        ConfiguredBy::Microsoft => "Microsoft, before it was sold",
+        ConfiguredBy::Unknown => "unknown",
+    };
+    say!(
+        ctx,
+        "  set up by {by} (certificate size 0x{:X})",
+        header.certificate_size
+    );
+    say!(ctx, "    device ID  {}", header.device_id_hex());
+    say!(
+        ctx,
+        "    speeds     read {} KB/s, write {} KB/s, as written when it was set up",
+        header.read_speed,
+        header.write_speed
+    );
 }
 
 /// Says where every volume signature on the drive is. It reads all of the drive.
@@ -150,39 +283,177 @@ fn find_volumes(ctx: &mut Context, target: &Target) -> Outcome {
     Ok(0)
 }
 
-fn state_of(target: &Target, p: &DetectedPartition, with_usage: bool) -> String {
-    if !p.spec.is_fatx() {
-        return "console cache, not FATX".into();
-    }
-    if !p.can_mount() {
-        return "empty or not formatted".into();
-    }
-    let described = (|| -> fx_core::Result<String> {
-        let mut vol = scanner::open_partition(&target.device, p, false)?;
-        let kind = if vol.flavor() == Flavor::Xbox360 {
-            "XTAF"
-        } else {
-            "FATX"
-        };
-        let mut text = format!(
-            "{kind}, {} KB clusters, FAT{}",
-            vol.cluster_size() / 1024,
-            vol.geometry().fat_entry_size * 8
-        );
-        if let Some(label) = vol.label()?.filter(|l| !l.is_empty()) {
-            text += &format!(", \"{label}\"");
+fn info_json(target: &Target, scan: &DriveScan, usage: bool, find: bool) -> Result<Json, CliError> {
+    let volumes = if find {
+        let found = scanner::find_volumes(target.device.as_ref(), |_, _| {})?;
+        let found = found.iter().map(|(offset, flavor)| {
+            Json::Object(vec![
+                ("offset", (*offset).into()),
+                ("format", format_of(*flavor).into()),
+            ])
+        });
+        Json::Array(found.collect())
+    } else {
+        Json::Null
+    };
+    // the same rule as the text: nothing is made of partitions on a USB drive that wasn't recognised
+    let listed = !(target.usb && scan.kind == DriveKind::Unknown);
+    let partitions = scan.partitions.iter().filter(|_| listed).map(|p| {
+        let state = inspect(target, p, usage);
+        Json::Object(vec![
+            ("id", p.id().into()),
+            ("name", p.name().into()),
+            ("offset", p.offset().into()),
+            ("size_bytes", p.length().into()),
+            ("state", state.state.into()),
+            ("format", state.format.into()),
+            ("cluster_bytes", state.cluster_bytes.into()),
+            ("fat_bits", state.fat_bits.into()),
+            ("label", state.label.into()),
+            ("used_bytes", state.used_bytes.into()),
+            ("total_bytes", state.total_bytes.into()),
+            ("error", state.error.into()),
+            ("read_only", state.read_only.into()),
+        ])
+    });
+    Ok(Json::Object(vec![
+        ("target", target.description.as_str().into()),
+        (
+            "sector_size",
+            target.disk.as_ref().map(|d| u64::from(d.sector_size)).into(),
+        ),
+        (
+            "physical_sector_size",
+            target.disk.as_ref().map(|d| u64::from(d.physical_sector_size)).into(),
+        ),
+        ("kind", kind_code(scan.kind).into()),
+        ("visible_bytes", scan.visible_length.into()),
+        ("security_sector", scan.has_security_sector.into()),
+        ("security", security_json(security::read(target.device.as_ref())?)),
+        ("usb", usb_json(target.usb_header.as_ref())),
+        ("volumes_found", volumes),
+        ("partitions", Json::Array(partitions.collect())),
+    ]))
+}
+
+fn security_json(sector: Option<SecuritySector>) -> Json {
+    let Some(sector) = sector else { return Json::Null };
+    let logo = match &sector.logo {
+        Some(logo) => Json::Object(vec![
+            ("bytes", logo.length.into()),
+            ("png", logo.is_png.into()),
+            ("matches_hash", logo.matches.into()),
+        ]),
+        None => Json::Null,
+    };
+    Json::Object(vec![
+        ("model", sector.model.into()),
+        ("firmware", sector.firmware.into()),
+        ("serial", sector.serial.into()),
+        ("sectors", (sector.claimed_length / 512).into()),
+        ("claimed_bytes", sector.claimed_length.into()),
+        ("logo_hash", security::hex(&sector.logo_hash).into()),
+        ("logo", logo),
+        ("signature", security::hex(&sector.signature).into()),
+    ])
+}
+
+fn usb_json(header: Option<&UsbHeader>) -> Json {
+    let Some(header) = header else { return Json::Null };
+    let by = match header.configured_by() {
+        ConfiguredBy::Console => "console",
+        ConfiguredBy::Microsoft => "microsoft",
+        ConfiguredBy::Unknown => "unknown",
+    };
+    Json::Object(vec![
+        ("configured_by", by.into()),
+        ("certificate_size", header.certificate_size.into()),
+        ("device_id", header.device_id_hex().into()),
+        ("data_bytes", header.data_length.into()),
+        ("read_speed_kb_s", u32::from(header.read_speed).into()),
+        ("write_speed_kb_s", u32::from(header.write_speed).into()),
+    ])
+}
+
+fn format_of(flavor: Flavor) -> &'static str {
+    if flavor == Flavor::Xbox360 { "XTAF" } else { "FATX" }
+}
+
+/// What could be made of one partition, for both ways of saying it.
+#[derive(Default)]
+struct PartitionState {
+    /// "ok", "not_fatx", "unformatted" or "damaged"
+    state: &'static str,
+    format: Option<&'static str>,
+    cluster_bytes: Option<u64>,
+    fat_bits: Option<u64>,
+    label: Option<String>,
+    used_bytes: Option<u64>,
+    total_bytes: Option<u64>,
+    error: Option<String>,
+    /// A console cache with a volume in it.
+    read_only: bool,
+}
+
+impl PartitionState {
+    fn text(&self) -> String {
+        match self.state {
+            "not_fatx" => "console cache, not FATX".into(),
+            "unformatted" => "empty or not formatted".into(),
+            "damaged" => format!("looks damaged ({})", self.error.as_deref().unwrap_or_default()),
+            _ => {
+                let mut text = format!(
+                    "{}, {} KB clusters, FAT{}",
+                    self.format.unwrap_or_default(),
+                    self.cluster_bytes.unwrap_or_default() / 1024,
+                    self.fat_bits.unwrap_or_default()
+                );
+                if let Some(label) = &self.label {
+                    text += &format!(", \"{label}\"");
+                }
+                if let (Some(used), Some(total)) = (self.used_bytes, self.total_bytes) {
+                    text += &format!(", {} used of {}", size::format(used), size::format(total));
+                }
+                if self.read_only {
+                    text += ", read-only (console cache)";
+                }
+                text
+            }
         }
+    }
+}
+
+fn inspect(target: &Target, p: &DetectedPartition, with_usage: bool) -> PartitionState {
+    let only = |state| PartitionState {
+        state,
+        ..PartitionState::default()
+    };
+    if !p.can_mount() {
+        return only(if p.spec.is_fatx() { "unformatted" } else { "not_fatx" });
+    }
+    let described = (|| -> fx_core::Result<PartitionState> {
+        let mut vol = scanner::open_partition(&target.device, p, false)?;
+        let mut state = PartitionState {
+            state: "ok",
+            format: Some(format_of(vol.flavor())),
+            cluster_bytes: Some(vol.cluster_size() as u64),
+            fat_bits: Some(vol.geometry().fat_entry_size as u64 * 8),
+            label: vol.label()?.filter(|l| !l.is_empty()),
+            ..PartitionState::default()
+        };
         if with_usage {
             vol.scan_free_space(|_| {})?;
-            text += &format!(
-                ", {} used of {}",
-                size::format(vol.total_bytes() - vol.free_bytes()),
-                size::format(vol.total_bytes())
-            );
+            state.used_bytes = Some(vol.total_bytes() - vol.free_bytes());
+            state.total_bytes = Some(vol.total_bytes());
         }
-        Ok(text)
+        Ok(state)
     })();
-    described.unwrap_or_else(|err| format!("looks damaged ({err})"))
+    let mut state = described.unwrap_or_else(|err| PartitionState {
+        error: Some(err.to_string()),
+        ..only("damaged")
+    });
+    state.read_only = p.read_only();
+    state
 }
 
 /// How the questions of a repair get answered.
@@ -214,15 +485,41 @@ impl Answers {
 }
 
 pub fn fsck(args: &[String], ctx: &mut Context) -> Outcome {
-    let a = Args::parse(args, &TargetOptions::values(&[]))?;
-    a.reject_unknown(&TargetOptions::known(&["fix", "allow-pc-disk", "yes", "no", "auto"]))?;
+    // here -f is what it is for fsck.fatx, not --force
+    let a = Args::parse_with(args, &TargetOptions::values(&[]), &[('f', "no-fat")])?;
+    a.reject_unknown(&TargetOptions::known(&[
+        "fix",
+        "no-fat",
+        "allow-pc-disk",
+        "yes",
+        "no",
+        "auto",
+        "json",
+    ]))?;
     let spec = a.require(0, "target")?;
     let opts = TargetOptions::from_args(&a)?;
     let (partition, _) = split_partition(a.positional.get(1..).unwrap_or_default());
     let fix = a.has("fix");
+    let no_fat = a.has("no-fat");
+    if no_fat && fix {
+        return Err(CliError::Usage(
+            "--no-fat is for looking at a volume whose FAT is damaged, nothing can be safely put right without it. \
+             Leave --fix out."
+                .into(),
+        ));
+    }
     let answers = Answers::from_args(&a, fix)?;
+    let json = a.has("json");
+    if json && fix && answers == Answers::Ask {
+        return Err(CliError::Usage(
+            "--json with --fix needs --yes, --no or --auto, since it can't stop to ask".into(),
+        ));
+    }
 
     let mut session = Session::open_for_fsck(spec, partition.as_deref(), fix, a.has("allow-pc-disk"), &opts)?;
+    if json {
+        return fsck_json(ctx, &mut session, fix, answers, no_fat);
+    }
     opts.announce(ctx, fix);
     say!(
         ctx,
@@ -230,9 +527,15 @@ pub fn fsck(args: &[String], ctx: &mut Context) -> Outcome {
         session.partition.name(),
         size::format(session.partition.length())
     );
-    let report = session.volume.check(false, |_| {})?;
+    let report = check(&mut session, no_fat)?;
     show_issues(ctx, &report);
     show_totals(ctx, &report);
+    if no_fat {
+        say!(
+            ctx,
+            "The FAT wasn't checked: chains, sizes against chains, shared and leaked clusters weren't looked at."
+        );
+    }
 
     if !fix {
         if report.errors() > 0 {
@@ -243,7 +546,13 @@ pub fn fsck(args: &[String], ctx: &mut Context) -> Outcome {
             return Ok(1);
         }
         if report.warnings() > 0 {
-            say!(ctx, "No damage, but there are warnings. --fix can go through them.");
+            if no_fat {
+                say!(ctx, "No damage found in the folders, but there are warnings.");
+            } else {
+                say!(ctx, "No damage, but there are warnings. --fix can go through them.");
+            }
+        } else if no_fat {
+            say!(ctx, "Nothing wrong found in the folders.");
         } else {
             say!(ctx, "Clean.");
         }
@@ -286,18 +595,160 @@ pub fn fsck(args: &[String], ctx: &mut Context) -> Outcome {
     Ok(0)
 }
 
+/// The whole check, or the one that leaves the FAT alone.
+fn check(session: &mut Session, no_fat: bool) -> Result<FsckReport, CliError> {
+    Ok(if no_fat {
+        session.volume.check_without_fat(|_| {})?
+    } else {
+        session.volume.check(false, |_| {})?
+    })
+}
+
+/// `fsck --json`: the same check and the same repairs, said once, at the end.
+fn fsck_json(ctx: &mut Context, session: &mut Session, fix: bool, answers: Answers, no_fat: bool) -> Outcome {
+    let report = check(session, no_fat)?;
+    let mut proposals = Vec::new();
+    let repairs = if fix && !report.is_clean() {
+        let repairs = session.volume.repair(
+            |proposal| {
+                // With nobody to ask, the other ways out of a problem aren't taken
+                if proposal.alternative && matches!(answers, Answers::No | Answers::Auto) {
+                    return false;
+                }
+                let applied = automatic(answers, proposal);
+                proposals.push(Json::Object(vec![
+                    ("kind", proposal_code(proposal.kind).into()),
+                    ("path", proposal.path.as_str().into()),
+                    ("problem", proposal.problem.as_str().into()),
+                    ("question", proposal.question.as_str().into()),
+                    ("safe", proposal.safe.into()),
+                    ("alternative", proposal.alternative.into()),
+                    ("accepted", applied.into()),
+                ]));
+                applied
+            },
+            |_| {},
+        )?;
+        session.volume.flush()?;
+        Some(repairs)
+    } else {
+        None
+    };
+
+    let now = repairs.as_ref().map_or(&report, |r| &r.after);
+    let result = if now.errors() > 0 {
+        "errors"
+    } else if now.warnings() > 0 {
+        "warnings"
+    } else {
+        "clean"
+    };
+    let repair = repairs.as_ref().map(|r| {
+        let taken: Vec<Json> = r.taken_out.iter().map(|t| t.path.to_string().into()).collect();
+        let notes: Vec<Json> = r.notes.iter().map(|n| n.as_str().into()).collect();
+        Json::Object(vec![
+            ("fixed", r.fixed.into()),
+            ("declined", r.declined.into()),
+            ("freed_clusters", r.freed_clusters.into()),
+            ("moved_clusters", r.moved_clusters.into()),
+            ("moved_files", r.moved_files.into()),
+            ("moved_to", r.moved_to.clone().into()),
+            ("taken_out", Json::Array(taken)),
+            ("note", r.note.clone().into()),
+            ("notes", Json::Array(notes)),
+            ("proposals", Json::Array(std::mem::take(&mut proposals))),
+            ("before", Json::Object(report_fields(&r.before))),
+        ])
+    });
+
+    let mut fields = vec![
+        (
+            "partition",
+            Json::Object(vec![
+                ("id", session.partition.id().into()),
+                ("name", session.partition.name().into()),
+                ("size_bytes", session.partition.length().into()),
+            ]),
+        ),
+        ("result", result.into()),
+    ];
+    fields.extend(report_fields(now));
+    fields.push(("repair", repair.into()));
+    let errors = now.errors();
+    say!(ctx, "{}", Json::Object(fields).pretty());
+    Ok(if errors > 0 { 1 } else { 0 })
+}
+
+/// The counts and the findings of a check. The list of findings can be cut short on a very
+/// damaged volume, the counts of errors and warnings can't.
+fn report_fields(report: &FsckReport) -> Vec<(&'static str, Json)> {
+    let issues = report.issues.iter().map(|issue| {
+        Json::Object(vec![
+            ("severity", severity_name(issue.severity).into()),
+            ("message", issue.message.as_str().into()),
+        ])
+    });
+    vec![
+        ("errors", report.errors().into()),
+        ("warnings", report.warnings().into()),
+        ("directories", report.directories.into()),
+        ("files", report.files.into()),
+        ("file_bytes", report.file_bytes.into()),
+        ("used_clusters", report.used_clusters.into()),
+        ("fat_checked", (!report.fat_skipped).into()),
+        ("issues", Json::Array(issues.collect())),
+    ]
+}
+
+fn severity_name(severity: Severity) -> &'static str {
+    match severity {
+        Severity::Info => "info",
+        Severity::Warning => "warning",
+        Severity::Error => "error",
+    }
+}
+
+fn proposal_code(kind: ProposalKind) -> String {
+    // the name of the variant, in the way the other codes are written
+    let mut code = String::new();
+    for c in format!("{kind:?}").chars() {
+        if c.is_ascii_uppercase() && !code.is_empty() {
+            code.push('_');
+        }
+        code.push(c.to_ascii_lowercase());
+    }
+    code
+}
+
+/// What a repair is answered when nobody is asked.
+fn automatic(how: Answers, proposal: &Proposal) -> bool {
+    match how {
+        // releasing leaked clusters loses what is in them, so yes to everything doesn't say yes to it
+        Answers::Yes => proposal.kind != ProposalKind::FreeLeakedChains,
+        Answers::Auto => proposal.safe && !proposal.alternative,
+        Answers::No | Answers::Ask => false,
+    }
+}
+
 fn show_issues(ctx: &mut Context, report: &FsckReport) {
     for issue in &report.issues {
-        let severity = match issue.severity {
-            Severity::Info => "info",
-            Severity::Warning => "warning",
-            Severity::Error => "error",
-        };
+        let severity = severity_name(issue.severity);
         say!(ctx, "  {severity:<7} {}", issue.message);
     }
 }
 
 fn show_totals(ctx: &mut Context, report: &FsckReport) {
+    if report.fat_skipped {
+        // which clusters are in use is what the FAT says, so that isn't counted
+        say!(
+            ctx,
+            "{} folders, {} files, {} of data",
+            report.directories,
+            report.files,
+            size::format(report.file_bytes)
+        );
+        return;
+    }
     say!(
         ctx,
         "{} folders, {} files, {} of data, {} clusters in use",
@@ -392,13 +843,12 @@ fn answer(ctx: &mut Context, how: Answers, proposal: &Proposal, noticed: &mut bo
         );
         yes
     };
+    let yes = automatic(how, proposal);
     match how {
-        Answers::Yes if proposal.kind == ProposalKind::FreeLeakedChains => {
-            decided(ctx, false, " (--yes never releases leaked clusters)")
-        }
-        Answers::Yes => decided(ctx, true, " (--yes)"),
-        Answers::No => decided(ctx, false, " (--no)"),
-        Answers::Auto => decided(ctx, proposal.safe, " (--auto)"),
+        Answers::Yes if !yes => decided(ctx, false, " (--yes never releases leaked clusters)"),
+        Answers::Yes => decided(ctx, yes, " (--yes)"),
+        Answers::No => decided(ctx, yes, " (--no)"),
+        Answers::Auto => decided(ctx, yes, " (--auto)"),
         Answers::Ask => loop {
             let _ = write!(ctx.out, "  {} {hint} ", proposal.question);
             let _ = ctx.out.flush();

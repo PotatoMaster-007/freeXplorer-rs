@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use super::name;
 use super::node::NodeId;
 use super::repair::{Break, Broken, Finding, MAX_FINDINGS, Problem};
@@ -26,6 +28,9 @@ pub struct FsckReport {
     pub used_clusters: u64,
     pub orphan_clusters: u64,
     pub fixed_clusters: u64,
+    /// The FAT was left alone (`check_without_fat`), so chains, sizes and leaked clusters
+    /// weren't looked at.
+    pub fat_skipped: bool,
     // Keep aggregate counts independently of the bounded issue list. Safety decisions such
     // as whether orphan clusters may be released must not depend on which issues were retained.
     error_count: usize,
@@ -103,6 +108,8 @@ pub(super) struct Walked {
     length: i64,
     /// Why it stopped before the end of the chain, if it did.
     broken: Option<Broken>,
+    /// The last cluster, when the chain ends there with a mark a console doesn't take.
+    odd_end: Option<u32>,
 }
 
 impl Walked {
@@ -110,6 +117,7 @@ impl Walked {
         Walked {
             length,
             broken: Some(Broken { how, last_good, at }),
+            odd_end: None,
         }
     }
 }
@@ -147,6 +155,17 @@ impl FatxVolume {
             }
         }
         true
+    }
+
+    /// Whether the root directory starts with an entry, deleted or not. A volume opened with the
+    /// wrong length reads its root from the wrong place, which can well be blank.
+    pub(crate) fn root_has_entries(&mut self) -> bool {
+        let root_cluster = self.nodes[self.root.0].first_cluster;
+        let mut first = [0u8; 64];
+        self.device
+            .read_at(self.geometry.cluster_offset(root_cluster), &mut first)
+            .is_ok()
+            && matches!(first[0] as usize, 1..=name::MAX_LENGTH | 0xE5)
     }
 
     /// Walks the whole tree and the whole FAT and reports what doesn't add up. With
@@ -200,9 +219,29 @@ impl FatxVolume {
         Ok(report)
     }
 
+    /// `check` without judging what the FAT says, for a volume whose FAT is what is damaged
+    /// (`fatx`'s `--nofat`). What is left is what the directories say: names, folders and files
+    /// with no cluster, clusters outside the volume and sizes no volume could hold. A folder's
+    /// chain still has to be followed to list it; when that can't be done, its first cluster is
+    /// read alone. Writes nothing.
+    pub fn check_without_fat(&mut self, mut status: impl FnMut(&str)) -> Result<FsckReport> {
+        let mut report = self.analyse_tree(&mut status, false)?.report;
+        // what was listed from one cluster only mustn't pass for the whole folder afterwards
+        for node in &mut self.nodes {
+            node.map = None;
+            node.children = None;
+        }
+        report.fat_skipped = true;
+        Ok(report)
+    }
+
     /// Walks the whole tree, noting everything that doesn't add up and, for what can be put
     /// right, what a repair needs to know. Writes nothing.
     pub(super) fn analyse(&mut self, status: &mut impl FnMut(&str)) -> Result<Analysis> {
+        self.analyse_tree(status, true)
+    }
+
+    fn analyse_tree(&mut self, status: &mut impl FnMut(&str), fat: bool) -> Result<Analysis> {
         let mut report = FsckReport::default();
         let mut owned = Owned::new(self.geometry.cluster_count);
         let mut findings: Vec<Finding> = Vec::new();
@@ -210,7 +249,27 @@ impl FatxVolume {
         let root = self.root;
         let mut pending: Vec<NodeId> = vec![root];
         let first = self.nodes[root.0].first_cluster;
-        let walked = self.walk("\\", first, &mut owned, &mut report)?;
+        // without walking the chains, this is what stops a folder that is inside itself
+        let mut folders_seen = HashSet::from([first]);
+        let walked = if fat {
+            self.walk("\\", first, &mut owned, &mut report)?
+        } else {
+            Walked {
+                length: 0,
+                broken: None,
+                odd_end: None,
+            }
+        };
+        if let Some(cluster) = walked.odd_end {
+            add_finding(
+                &mut findings,
+                Finding {
+                    entry: root,
+                    path: "\\".into(),
+                    what: Problem::OddEnd { cluster },
+                },
+            );
+        }
         if let Some(broken) = walked.broken {
             pending.clear();
             // the root has no entry to empty or take out, all that can be done is to cut its chain
@@ -236,28 +295,38 @@ impl FatxVolume {
 
             self.nodes[dir.0].map = None;
             self.nodes[dir.0].children = None;
-            let children = match self.child_ids(dir) {
-                Ok(children) => children,
+            let listed = match self.child_ids(dir) {
+                Ok(children) => Some(children),
                 Err(err @ crate::Error::Fatx { .. }) => {
-                    report.add(Severity::Error, format!("{dir_path}: can't read the directory ({err})"));
-                    // a folder that can't be read because of what its entries hold can be put right
-                    if let Some(why) = self.why_unreadable(dir)? {
-                        add_finding(
-                            &mut findings,
-                            Finding {
-                                entry: dir,
-                                path: dir_path,
-                                what: Problem::UnreadableFolder {
-                                    why,
-                                    is_root: dir == root,
-                                },
-                            },
+                    // with the FAT not to be trusted, what the first cluster holds is still worth seeing
+                    let partial = if fat { None } else { self.list_first_cluster(dir)? };
+                    if partial.is_some() {
+                        report.add(
+                            Severity::Warning,
+                            format!("{dir_path}: can't follow it in the FAT ({err}), only its first cluster was read"),
                         );
+                    } else {
+                        report.add(Severity::Error, format!("{dir_path}: can't read the directory ({err})"));
+                        // a folder that can't be read because of what its entries hold can be put right
+                        if fat && let Some(why) = self.why_unreadable(dir)? {
+                            add_finding(
+                                &mut findings,
+                                Finding {
+                                    entry: dir,
+                                    path: dir_path.clone(),
+                                    what: Problem::UnreadableFolder {
+                                        why,
+                                        is_root: dir == root,
+                                    },
+                                },
+                            );
+                        }
                     }
-                    continue;
+                    partial
                 }
                 Err(other) => return Err(other),
             };
+            let Some(children) = listed else { continue };
 
             let slots = self.listing(dir).slots.len();
             if slots > MAX_ENTRIES_PER_DIRECTORY {
@@ -294,7 +363,33 @@ impl FatxVolume {
                         );
                         continue;
                     }
+                    if !fat {
+                        if first_cluster > self.geometry.cluster_count {
+                            report.add(
+                                Severity::Error,
+                                format!("{path}: starts at cluster {first_cluster}, which is outside the volume"),
+                            );
+                        } else if folders_seen.insert(first_cluster) {
+                            pending.push(child);
+                        } else {
+                            report.add(
+                                Severity::Error,
+                                format!("{path}: is the same folder as one that was already looked at"),
+                            );
+                        }
+                        continue;
+                    }
                     let walked = self.walk(&path, first_cluster, &mut owned, &mut report)?;
+                    if let Some(cluster) = walked.odd_end {
+                        add_finding(
+                            &mut findings,
+                            Finding {
+                                entry: child,
+                                path: path.clone(),
+                                what: Problem::OddEnd { cluster },
+                            },
+                        );
+                    }
                     match walked.broken {
                         None => pending.push(child),
                         Some(broken) => add_finding(
@@ -332,7 +427,34 @@ impl FatxVolume {
                     continue;
                 }
 
+                if !fat {
+                    // all that can be said without the chain
+                    if first_cluster > self.geometry.cluster_count {
+                        report.add(
+                            Severity::Error,
+                            format!("{path}: starts at cluster {first_cluster}, which is outside the volume"),
+                        );
+                    } else if needed > self.geometry.cluster_count as i64 {
+                        report.add(
+                            Severity::Error,
+                            format!("{path}: has {size} bytes, more than the volume holds"),
+                        );
+                    }
+                    continue;
+                }
+
                 let walked = self.walk(&path, first_cluster, &mut owned, &mut report)?;
+                // noted before the sizes are compared, so it is put right before anything is cut
+                if let Some(cluster) = walked.odd_end {
+                    add_finding(
+                        &mut findings,
+                        Finding {
+                            entry: child,
+                            path: path.clone(),
+                            what: Problem::OddEnd { cluster },
+                        },
+                    );
+                }
                 if let Some(broken) = walked.broken {
                     add_finding(
                         &mut findings,
@@ -438,7 +560,23 @@ impl FatxVolume {
             length += 1;
             let next = self.fat.get(c)?;
             if next >= self.geometry.end_threshold() {
-                return Ok(Walked { length, broken: None });
+                // A 360 only takes all ones for the end of a chain. The other values up here
+                // still read as an end, so the file can be copied out, but they are damage.
+                let odd = self.flavor.is_big_endian() && next != self.geometry.end_of_chain();
+                if odd {
+                    report.add(
+                        Severity::Error,
+                        format!(
+                            "{path}: chain ends with 0x{next:X} at cluster {c}, not with 0x{:X}",
+                            self.geometry.end_of_chain()
+                        ),
+                    );
+                }
+                return Ok(Walked {
+                    length,
+                    broken: None,
+                    odd_end: odd.then_some(c),
+                });
             }
             if next == 0 || next == self.geometry.bad_cluster() {
                 report.add(

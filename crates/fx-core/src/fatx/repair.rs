@@ -107,6 +107,10 @@ pub(super) enum Problem {
         have: u64,
         needed: u64,
     },
+    /// the chain ends at this cluster with a mark a console doesn't take
+    OddEnd {
+        cluster: u32,
+    },
 }
 
 impl Problem {
@@ -118,6 +122,7 @@ impl Problem {
             Problem::BrokenChain { .. } => "broken-chain",
             Problem::ShortChain { .. } => "short-chain",
             Problem::LongChain { .. } => "long-chain",
+            Problem::OddEnd { .. } => "odd-end",
         }
     }
 }
@@ -158,6 +163,8 @@ pub enum ProposalKind {
     MoveLeakedChains,
     /// release the chains nobody owns
     FreeLeakedChains,
+    /// write the end mark a console takes at the end of a chain
+    FixChainEnd,
 }
 
 /// A question about one fix, for whoever is in charge to answer.
@@ -390,6 +397,30 @@ impl FatxVolume {
             }
             Problem::BrokenChain { broken, is_folder } => {
                 self.put_chain_right(finding, *broken, *is_folder, decide, out)
+            }
+            Problem::OddEnd { cluster } => {
+                let cluster = *cluster;
+                let end = self.geometry.end_of_chain();
+                let now = self.fat.get(cluster)?;
+                // another fix may have cut or released the chain since it was read
+                if now < self.geometry.end_threshold() || now == end {
+                    return Ok(Outcome::Done);
+                }
+                let problem = format!("its chain ends with 0x{now:X}, which a console takes for damage");
+                if !ask(
+                    decide,
+                    ProposalKind::FixChainEnd,
+                    finding,
+                    &problem,
+                    format!("Write the proper end mark, 0x{end:X}?"),
+                    true,
+                    false,
+                ) {
+                    return Ok(Outcome::Refused);
+                }
+                self.set_fat(cluster, end)?;
+                self.fat.flush()?;
+                Ok(Outcome::Done)
             }
             Problem::ShortChain { have, needed } => {
                 let new_size = (have * cs).min(MAX_FILE_SIZE);
@@ -1091,7 +1122,8 @@ impl FatxVolume {
                 Err(Error::Fatx { .. }) => break,
                 Err(other) => return Err(other),
             };
-            if piece.cut {
+            // a chain that ended by itself may have done so with a mark a console doesn't take
+            if piece.cut || self.fat.get(piece.last)? != eoc {
                 self.set_fat(piece.last, eoc)?;
             }
             let mut node = Node::new(&format!("{RESCUED_PREFIX}{number:03}"), Attributes::NONE);

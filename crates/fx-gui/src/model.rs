@@ -3,10 +3,11 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use fx_core::backup::{self, DestinationCheck};
 use fx_core::device::{BlockDevice, FileDevice};
-use fx_core::fatx::Flavor;
+use fx_core::fatx::{Deleted, DeletedEntry, Flavor, Recoverability};
 use fx_core::size;
 use fx_core::xbox360::layout;
 use fx_core::xbox360::scanner::{DetectedPartition, DriveKind, DriveScan};
@@ -180,6 +181,9 @@ impl PartRow {
                 "Mounted {place} ({})",
                 if m.read_only { "read-only" } else { "read/write" }
             );
+        }
+        if self.detected.read_only() {
+            return "Console cache, read-only".into();
         }
         if !self.detected.spec.is_fatx() {
             return "Cache, not browsable".into();
@@ -697,48 +701,6 @@ impl ChangesForm {
     pub fn can_apply(&self) -> bool {
         self.backup_problem().is_none() && self.confirmed()
     }
-
-    /// The words after `diff apply` on the command line, or None while something is missing.
-    pub fn apply_args(&self) -> Option<Vec<String>> {
-        if !self.can_apply() {
-            return None;
-        }
-        let backup = std::path::absolute(self.backup.trim()).unwrap_or_else(|_| PathBuf::from(self.backup.trim()));
-        let mut args = vec![
-            "diff".to_string(),
-            "apply".into(),
-            self.spec.clone(),
-            self.file.to_string_lossy().into_owned(),
-            backup.to_string_lossy().into_owned(),
-        ];
-        match &self.disk {
-            Some(_) => args.extend(["--confirm".to_string(), self.typed.clone()]),
-            None => args.push("--yes".into()),
-        }
-        Some(args)
-    }
-
-    /// The words after `diff list` on the command line.
-    pub fn review_args(&self) -> Vec<String> {
-        vec![
-            "diff".to_string(),
-            "list".into(),
-            self.spec.clone(),
-            self.part_id.clone(),
-            "--diff".into(),
-            self.file.to_string_lossy().into_owned(),
-        ]
-    }
-
-    /// The words after `diff discard` on the command line.
-    pub fn discard_args(&self) -> Vec<String> {
-        vec![
-            "diff".to_string(),
-            "discard".into(),
-            self.file.to_string_lossy().into_owned(),
-            "--yes".into(),
-        ]
-    }
 }
 
 // ---- restore ----
@@ -1042,6 +1004,9 @@ pub struct MountChoices {
     pub owner: String,
     pub group: String,
     pub mask: String,
+    /// Linux and macOS: also show what was deleted. Makes the mount read-only, and isn't
+    /// remembered from one run to the next, so that it never does that by surprise.
+    pub show_deleted: bool,
 }
 
 /// Octal like a umask, 022 or 0077. None if it isn't one.
@@ -1143,6 +1108,8 @@ impl MountChoices {
             gid: id(&self.group),
             mask: parse_mask(&self.mask),
             fuse_options: Vec::new(),
+            show_deleted: self.show_deleted && !cfg!(windows),
+            find: Default::default(),
         }
     }
 
@@ -1162,6 +1129,9 @@ impl MountChoices {
         if self.cut_names {
             parts.push("long names are shortened".into());
         }
+        if self.show_deleted {
+            parts.push("deleted files are shown (read-only)".into());
+        }
         (!parts.is_empty()).then(|| parts.join(", "))
     }
 }
@@ -1176,6 +1146,118 @@ pub struct LabelInfo {
     /// Where the new label goes. None means the drive (or the backup file) itself.
     pub changes_file: Option<PathBuf>,
     pub is_image_file: bool,
+}
+
+/// What was found as deleted on a partition, read before the recovery window opens.
+#[derive(Debug, Clone)]
+pub struct RecoverInfo {
+    pub key: String,
+    pub part_id: String,
+    pub part_name: String,
+    pub found: Arc<Deleted>,
+    /// Where what is put back goes. None means the drive (or the backup file) itself.
+    pub changes_file: Option<PathBuf>,
+    pub is_image_file: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct RecoverForm {
+    pub info: RecoverInfo,
+    /// One for each entry that was found, in the same order.
+    pub chosen: Vec<bool>,
+    /// Only what has this in its path is listed.
+    pub filter: String,
+    /// Put back what is scattered or contested too.
+    pub uncertain: bool,
+}
+
+impl RecoverForm {
+    pub fn new(info: RecoverInfo) -> RecoverForm {
+        RecoverForm {
+            chosen: vec![false; info.found.entries.len()],
+            filter: String::new(),
+            uncertain: false,
+            info,
+        }
+    }
+
+    pub fn heading(&self) -> String {
+        format!("Deleted files on {}", self.info.part_name)
+    }
+
+    /// The numbers of the entries to list.
+    pub fn visible(&self) -> Vec<usize> {
+        let needle = self.filter.trim().to_lowercase();
+        self.info
+            .found
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| needle.is_empty() || e.path.to_lowercase().contains(&needle))
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    /// Whether there is anything of an entry to get.
+    pub fn can_choose(entry: &DeletedEntry) -> bool {
+        entry.chances.can_be_read()
+    }
+
+    /// Ticks what is intact among what is listed, and leaves the rest as it was.
+    pub fn choose_intact(&mut self) {
+        for i in self.visible() {
+            if self.info.found.entries[i].chances == Recoverability::Intact {
+                self.chosen[i] = true;
+            }
+        }
+    }
+
+    pub fn choose_none(&mut self) {
+        self.chosen.fill(false);
+    }
+
+    /// The ticked ones, whether or not the filter lists them now.
+    pub fn chosen_numbers(&self) -> Vec<usize> {
+        (0..self.chosen.len()).filter(|&i| self.chosen[i]).collect()
+    }
+
+    pub fn summary(&self) -> String {
+        let chosen = self.chosen_numbers();
+        let bytes: u64 = chosen.iter().map(|&i| self.info.found.entries[i].size).sum();
+        format!("{} ticked, {}", chosen.len(), size::format(bytes))
+    }
+
+    fn uncertain_chosen(&self) -> usize {
+        self.chosen_numbers()
+            .into_iter()
+            .filter(|&i| self.info.found.entries[i].chances != Recoverability::Intact)
+            .count()
+    }
+
+    /// Why what is ticked can't be put back as things are, if it can't.
+    pub fn put_back_problem(&self) -> Option<String> {
+        if !self.chosen.contains(&true) {
+            return Some("Tick what you want to get back.".into());
+        }
+        let unsure = self.uncertain_chosen();
+        (unsure > 0 && !self.uncertain).then(|| {
+            format!(
+                "{unsure} of the ticked may be partly somebody else's data. Allow uncertain ones to put them back, or copy them to a folder and look first."
+            )
+        })
+    }
+
+    /// What putting back writes to, said before it happens.
+    pub fn effect(&self) -> String {
+        match (&self.info.changes_file, self.info.is_image_file) {
+            (Some(file), _) => format!(
+                "Try-out mode is on: putting back writes to {} and the drive itself isn't touched.",
+                file.display()
+            ),
+            (None, true) => "Putting back writes to the backup file. Copying to a folder doesn't.".into(),
+            (None, false) => "Putting back writes to the drive. Copying to a folder doesn't.".into(),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -1441,24 +1523,18 @@ mod tests {
         form.understood = true;
         assert!(!form.can_apply());
         form.typed = "disk 4".into();
-        assert!(form.apply_args().is_none());
+        assert!(!form.can_apply());
         form.typed = "disk 3".into();
-        let args = form.apply_args().unwrap();
-        assert_eq!(&args[..3], ["diff", "apply", "disk:3"]);
-        assert_eq!(&args[args.len() - 2..], ["--confirm", "disk 3"]);
-        assert!(
-            !args.contains(&"--yes".to_string()),
-            "a real drive is never confirmed with --yes"
-        );
+        assert!(form.can_apply());
 
         // and the place for the backup still has to be fine
         form.backup = String::new();
         form.refresh();
-        assert!(form.apply_args().is_none());
+        assert!(!form.can_apply());
     }
 
     #[test]
-    fn reviewing_and_discarding_name_the_partition_and_the_file() {
+    fn the_changes_form_knows_its_partition_and_file() {
         let dir = tempfile::tempdir().unwrap();
         let scan = console_scan(6 << 30);
         let part = PartRow {
@@ -1469,12 +1545,10 @@ mod tests {
         let source = SourceRow::from_disk(&disk("3", 6 << 30, false, false));
         let file = dir.path().join("try.fxdiff");
         let form = ChangesForm::new(&source, &part, file.clone(), dir.path());
-        let file = file.to_string_lossy().into_owned();
         assert_eq!(
-            form.review_args(),
-            ["diff", "list", "disk:3", "content", "--diff", file.as_str()]
+            (form.part_id.as_str(), form.file.as_path()),
+            ("content", file.as_path())
         );
-        assert_eq!(form.discard_args(), ["diff", "discard", file.as_str(), "--yes"]);
         assert_eq!(form.file_name(), "try.fxdiff");
     }
 
@@ -1736,8 +1810,13 @@ mod tests {
         info.sectors.insert(
             "5".into(),
             SecuritySector {
+                firmware: String::new(),
+                model: String::new(),
                 serial: "WD-TEST".into(),
                 claimed_length: 4 << 20,
+                logo_hash: [0; 20],
+                logo: None,
+                signature: [0; 256],
             },
         );
         let mut form = RestoreForm::new(info);
@@ -1928,5 +2007,55 @@ mod tests {
             ..Default::default()
         };
         assert!(choices.problem().unwrap().contains("where to keep"));
+    }
+
+    fn recover_form() -> RecoverForm {
+        use fx_core::device::{Device, MemoryDevice};
+        use fx_core::fatx::{FatxVolume, FindOptions, FormatOptions};
+
+        let device: Device = Arc::new(MemoryDevice::new(4 << 20));
+        fx_core::fatx::format(&device, 0, 4 << 20, &FormatOptions::default(), |_| {}).unwrap();
+        let mut volume = FatxVolume::open(device, true).unwrap();
+        volume.scan_free_space(|_| {}).unwrap();
+        let root = volume.root();
+        let mut ids = Vec::new();
+        for (name, length) in [("gone.bin", 100usize), ("Other.sav", 200)] {
+            let file = volume.create_file(root, name).unwrap();
+            volume.write(file, 0, &vec![7; length]).unwrap();
+            ids.push(file);
+        }
+        for file in ids {
+            volume.delete(file).unwrap();
+        }
+        let found = volume.find_deleted(FindOptions::default()).unwrap();
+        RecoverForm::new(RecoverInfo {
+            key: "k".into(),
+            part_id: "data".into(),
+            part_name: "Content".into(),
+            found: Arc::new(found),
+            changes_file: None,
+            is_image_file: true,
+        })
+    }
+
+    #[test]
+    fn the_recovery_window_ticks_filters_and_says_what_stops_putting_back() {
+        let mut form = recover_form();
+        assert_eq!(form.visible().len(), 2);
+        assert!(form.put_back_problem().unwrap().contains("Tick"));
+
+        form.filter = "OTHER".into();
+        assert_eq!(form.visible().len(), 1);
+        form.choose_intact();
+        assert_eq!(form.chosen_numbers().len(), 1);
+        assert!(form.summary().starts_with("1 ticked"), "{}", form.summary());
+        assert_eq!(form.put_back_problem(), None);
+
+        // what was ticked stays ticked when the filter no longer lists it
+        form.filter = "gone".into();
+        assert_eq!(form.chosen_numbers().len(), 1);
+        form.choose_none();
+        assert!(form.chosen_numbers().is_empty());
+        assert!(form.effect().contains("backup file"));
     }
 }

@@ -15,7 +15,10 @@ Además, para esta versión se ejecutaron en Linux, con imágenes y dispositivos
 - Un dispositivo simulado que solo acepta accesos de 4096 bytes alineados (`StrictSectors`) y cuenta los que no lo están: formateo, archivos, `fsck`, `put` y `get`, respaldo, respaldo tolerante, restauración, y cambios de prueba (`.fxdiff`) hechos a través de un adaptador de 512 y aplicados a través de uno de 4096, y al revés. Ningún acceso llegó desalineado.
 - `fsck --fix` sobre volúmenes dañados al azar (cadenas rotas, tamaños, primeros clústeres, nombres de longitud imposible, carpetas pisadas con otros datos, carpetas sin clúster o enviadas a otra cadena): hasta 20.000 volúmenes comprobando que la reparación termina, que no quedan errores, que una segunda no pregunta nada y que los archivos que el daño no tocó siguen idénticos.
 - Fuzzing (`fuzz/`) del escáner de particiones, de la apertura, lectura, comprobación, búsqueda de borrados y reparación de un volumen, del lector de `.fxdiff` y del de preferencias: cientos de miles de ejecuciones, que encontraron y permitieron corregir un bucle en `recover` ante carpetas que se apuntan a sí mismas.
-- La compilación de `fx-core` y `fx-platform` para Windows (`x86_64-pc-windows-msvc`) y macOS (`aarch64-apple-darwin`). El módulo de montaje (WinFsp y macFUSE) y los programas que dependen de él no se compilaron para esos sistemas.
+- La compilación de `fx-core` y `fx-platform` para Windows (`x86_64-pc-windows-msvc`) y macOS (`aarch64-apple-darwin`). El módulo de montaje (WinFsp y macFUSE) y los programas que dependen de él no se compilaron para esos sistemas en aquella revisión local. Hoy `ci.yml` está configurado para compilar y probar el workspace completo en Linux, Windows y macOS (x86_64 y ARM64); comprueba en la pestaña Actions que pasa.
+
+`rescue` se probó con un disco simulado y la compatibilidad de sus mapas con GNU ddrescue 1.27; `diff undo`, solo con
+imágenes y dispositivos simulados.
 
 Nada de lo anterior se probó con discos con sectores realmente defectuosos, con una desconexión física, ni en Windows o macOS en ejecución. Los workflows de GitHub Actions del fork ahora intentan compilaciones completas de Release para seis combinaciones de sistema y arquitectura, pero una compilación correcta tampoco demuestra que el montaje funcione en ejecución ni que las operaciones con discos físicos sean seguras.
 
@@ -24,7 +27,7 @@ Nada de lo anterior se probó con discos con sectores realmente defectuosos, con
 1. Usa una copia de seguridad completa del disco original. Guarda la imagen y su archivo `.sha256` en otro disco físico; no en la unidad Xbox que vas a probar. La creación de la copia verifica la lectura de la imagen por defecto.
 2. Comprueba cuidadosamente el identificador del dispositivo (`disk:N`, por ejemplo `disk:sdb` en Linux). El identificador puede cambiar al desconectar y volver a conectar unidades. Los archivos de cambios (`.fxdiff`) ya no dependen de él, pero la orden que escribes sí.
 3. Desmonta desde el sistema operativo todas las particiones de la unidad Xbox antes de abrirla para escritura. No uses `--allow-pc-disk` como solución rutinaria: es una excepción para unidades con volúmenes montados, no una confirmación de que el dispositivo sea el correcto.
-4. No trabajes con una unidad que se desconecte, dé errores de E/S o tenga síntomas de fallo físico. Primero conserva una imagen recuperable, preferiblemente con herramientas especializadas si la unidad está fallando (véase más abajo `backup --tolerate-read-errors`).
+4. No trabajes con una unidad que se desconecte, dé errores de E/S o tenga síntomas de fallo físico. Primero conserva una imagen recuperable, preferiblemente con herramientas especializadas si la unidad está fallando (véase más abajo `rescue`).
 
 ## Secuencia de validación recomendada
 
@@ -47,13 +50,17 @@ Nada de lo anterior se probó con discos con sectores realmente defectuosos, con
 Con una imagen descartable (no con tu disco):
 
 - Monta una partición y, desde otra terminal, desmóntala con `fusermount3 -u CARPETA`. En un segundo la fila debe volver a «sin montar» y el registro debe decir que se desmontó desde fuera. En Windows esto no se detecta: el controlador no lo indica.
-- Si configuraste la regla udev de `packaging/` (véase «Running without administrator rights» en el README), comprueba sin `sudo` que `info disk:ID` abre el disco y que la ventana lo lista; `list --scan` sigue necesitando root. Comprueba también que un disco que no encaja con la regla sigue dando «permiso denegado».
+- Si configuraste la regla udev de `packaging/` (véase [Usarlo sin root](docs/es/COMPILAR.md#usarlo-sin-root-linux)), comprueba sin `sudo` que `info disk:ID` abre el disco y que la ventana lo lista; `list --scan` sigue necesitando root. Comprueba también que un disco que no encaja con la regla sigue dando «permiso denegado».
 - Cambia las opciones de montaje (carpeta, nombres largos, propietario, grupo, máscara, modo de prueba), cierra la ventana y ábrela de nuevo: deben seguir ahí, y «Allow writing» debe empezar desmarcada.
 - Con el modo de prueba activo y algún cambio hecho, abre «Try-out changes...» y prueba «Review changes». Después prueba «Apply to the drive...» sobre una copia de la imagen y comprueba el respaldo. «Discard changes...» debe borrar solo el archivo de cambios.
 - Crea una copia de seguridad marcando «Keep going past parts of the drive that can't be read» sobre un disco sano: no debe quedar marcada como incompleta. Al restaurar una copia incompleta, la ventana debe mostrar el aviso en rojo y no dejar continuar hasta marcar la casilla.
 
 ## Nuevas funciones de recuperación y sus límites
 
+- `rescue` saca a una imagen lo que se pueda de un disco que falla y se puede parar y continuar. Es la primera opción para
+  una unidad con daños. La imagen queda marcada como incompleta mientras falte algo. Guárdala en otra unidad física.
+- `diff undo` copia de vuelta solo los bloques que escribió `diff apply`. Se niega si el disco se escribió después; en ese
+  caso la vuelta atrás es `restore` con el respaldo entero.
 - `backup --tolerate-read-errors` puede recuperar sectores legibles y registrar los ilegibles, pero reemplaza los rangos dañados por ceros. Trabaja en dos pasadas: primero lo que se lee entero y después, sector a sector, lo que no se pudo. Conserva el archivo `.bad-sectors.txt` junto a la imagen. Se detiene y borra lo escrito si hay 64 MiB seguidos ilegibles (cámbialo con `--max-unreadable`), lo que casi siempre significa un cable suelto o un disco que dejó de responder. Puede tardar muchísimo en un disco que falla y se puede cancelar en cualquier momento.
 - La restauración por línea de comandos rechaza una copia incompleta salvo que se escriba `--allow-incomplete`. La ventana la acepta solo si marcas expresamente la casilla.
 - `get --tolerate-read-errors` hace lo mismo para rangos de archivos, no para errores de directorio o metadatos, y también tiene el tope `--max-unreadable`.
@@ -70,13 +77,39 @@ Todo esto se hace con `new-image` o con una copia de un respaldo, nunca con el �
 3. La raíz ilegible. Daña una entrada de la raíz de la misma manera. `fsck --fix` solo debe ofrecer marcar las entradas, nunca sacar la raíz, y `--auto` debe repararla.
 4. `recover`. Borra con `rm` varios archivos de tamaños distintos de una imagen que todavía no hayas modificado de otra forma, sin escribir nada después. `recover prueba.img content` debe listarlos como `intact`; `--extract carpeta` debe copiarlos con un `recovery-report.txt`, y los hashes deben coincidir con los originales. Escribe después archivos nuevos y repite: lo sobrescrito debe pasar a `scattered`, `contested` o `lost`. `recover` no debe escribir nunca en la imagen (compara el `.sha256` de la imagen antes y después).
 5. Después de cualquier reparación, `fsck` completo, y si el volumen va a una consola, comprueba en la consola que lo reconoce antes de fiarte de él.
+6. `diff undo`. Aplica cambios a una imagen descartable con `diff apply` y conserva el respaldo que crea. Después
+   `diff undo prueba.img cambios.fxdiff respaldo.img --yes` debe dejar la imagen con el mismo SHA-256 que antes de aplicar.
+   Repite, pero escribe algo en la imagen antes de deshacer: debe negarse sin escribir nada.
+7. `rescue`. `rescue prueba.img copia.img` sobre una imagen sana debe dar una copia con el mismo SHA-256 y dejar el mapa
+   `copia.img.map`. Páralo con Ctrl+C en una imagen grande y repite el mismo comando: debe seguir donde estaba.
+8. **Ancho de la FAT en una USB (solo lectura).** Configura desde la consola una memoria de 1 GB o menos, copia en ella un
+   archivo con la consola y ejecuta aquí `list`, `info` y `ls <memoria> content`. Haz antes una copia de la carpeta
+   `Xbox360`. El archivo debe aparecer e `info` decir FAT de 32 bits. Si dice 16 y todo se ve bien, la memoria no sigue la
+   regla de Velocity-Next: anótalo.
+9. **Ayudante polkit con un agente real.** Sin sudo, elige en la ventana un disco de pruebas que tu usuario no pueda leer:
+   debe pedir la contraseña, abrirlo en solo lectura y no dejar la ventana ejecutándose como root. Cancela una vez.
+10. **Borrados en el montaje** (imagen o disco de pruebas). Borra un archivo y monta con `mount --deleted`: debe aparecer, con
+    el mismo contenido, y el disco no debe cambiar.
+11. **Reparar desde la ventana** (imagen descartable): *Check* y *Repair...* deben llegar al mismo resultado que `fsck --fix`.
+12. **Unidad de memoria real:** `info` debe mostrar la *System Cache* como no FATX salvo que lleve `XTAF`. No la formatees.
+13. **Fin de cadena (solo lectura).** Pasa `fsck` sin `--fix` a un disco que solo haya usado la consola. No debe haber avisos
+    de finales de cadena; si hay muchos, la regla está equivocada: no uses `--fix`.
+14. **Logo del sector de seguridad (solo lectura).** `info` en un disco original debe mostrar un logo PNG que coincide con
+    el hash que guarda el sector. Anota lo que salga.
+15. **Cachés de un disco duro (solo lectura).** `info` en un disco de consola: si *System Cache* o *Game Cache* aparecen
+    como *read-only (console cache)*, comprueba que `ls` muestra nombres con sentido y anota dónde empieza el volumen y
+    cuánto mide. Escribir en él debe rechazarse.
 
 ## Operaciones que deben seguir tratándose como experimentales
 
 Hasta probarlas expresamente con discos físicos de prueba y verificar los resultados en una Xbox 360, evita:
 
+- **Escribir en una memoria USB cuya partición de datos mida menos de 1 GiB**, hasta pasar la prueba 8.
 - Formatear particiones de un disco original.
+- Ejecutar `fsck --fix --yes` en un disco escrito con otra herramienta: FATXplorer admite carpetas de más de 4096 entradas, y `--yes` aceptaría recortarlas. Pasa primero `fsck` sin `--fix`.
 - Restaurar una imagen sobre un disco físico.
+- Ejecutar `diff undo` sobre un disco físico, o fiarte de `rescue` con un disco que falla como única copia posible sin haber
+  visto antes cómo se comporta con tu adaptador.
 - Ejecutar `fsck --fix` directamente sobre el único ejemplar de tus datos, y sobre todo aceptar «Take the folder out instead?» o «End it after the first 4096?» en un disco real: se pierden los nombres de lo que había dentro.
 - Suponer que una operación completada sin error garantiza que la consola reconocerá la unidad.
 

@@ -45,11 +45,11 @@ jobs:
             windows_arch: arm64
             format: false
           - name: macOS Intel x86_64 · check, lint and test
-            runner: macos-15-intel
+            runner: macos-26-intel
             os: macos
             format: false
           - name: macOS Apple Silicon ARM64 · check, lint and test
-            runner: macos-15
+            runner: macos-26
             os: macos
             format: false
 

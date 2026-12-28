@@ -6,6 +6,9 @@ pub const SYSTEM_CACHE_OFFSET: u64 = 0x80000;
 pub const SYSTEM_CACHE_LENGTH: u64 = 0x8000_0000;
 pub const GAME_CACHE_OFFSET: u64 = 0x8008_0000;
 pub const GAME_CACHE_LENGTH: u64 = 0xA0E3_0000;
+/// What the console gives each of its two cache partitions, `Cache0` (the system cache) and
+/// `Cache1` (at the start of the game cache region), and so how long a volume in one of them is.
+pub const CACHE_VOLUME_LENGTH: u64 = 0x8000_0000;
 pub const SYSTEM_EXT_OFFSET: u64 = 0x1_0C08_0000;
 pub const SYSTEM_EXT_LENGTH: u64 = 0xCE3_0000;
 pub const SYSTEM_EXT2_OFFSET: u64 = 0x1_18EB_0000;
@@ -169,6 +172,9 @@ pub fn partitions(visible_length: u64) -> Vec<PartitionSpec> {
 
 /// The two partitions of a memory unit: the system one first, then the data one, which runs to
 /// the end of the unit. The data one is the same `content` a hard drive has, at another place.
+///
+/// The system one is a console cache (SFCX in the free60 wiki), not FATX. The scanner only
+/// treats it as FATX when it finds the signature there.
 pub fn memory_unit_partitions(length: u64) -> Vec<PartitionSpec> {
     let length = length / 512 * 512;
     vec![
@@ -177,8 +183,8 @@ pub fn memory_unit_partitions(length: u64) -> Vec<PartitionSpec> {
             name: "System Cache",
             offset: 0,
             length: MEMORY_UNIT_DATA_OFFSET,
-            file_system: PartitionFileSystem::Fatx,
-            description: "System cache of a memory unit.",
+            file_system: PartitionFileSystem::Sfcx,
+            description: "System cache of a memory unit. Not FATX unless something formatted it.",
         },
         PartitionSpec {
             id: CONTENT_ID,

@@ -11,8 +11,9 @@ hace, con el mismo código, así que las dos siempre coinciden. A la izquierda e
 seleccionado. Elige una partición y pulsa un botón.
 .PP
 Abrir un disco real necesita permisos de administrador. En Windows la ventana los pide una vez al arrancar (\fB\-\-no\-elevate\fR lo
-evita). En Linux y macOS arráncala con sudo, o en Linux da acceso a tu usuario al disco con una regla de udev (mira
-\fBpackaging/70\-freexplorer\-rs.rules\fR). Los archivos que se pongan en la línea de comandos se abren como los cargados con
+evita). En Linux arráncala como tu usuario: cuando un disco no se puede abrir, polkit pide la contraseña y
+\fBfreexplorer\-rs\-helper\fR lo abre para la ventana (tiene que haber un agente polkit en marcha), o da acceso a tu
+usuario al disco con una regla de udev (mira \fBpackaging/70\-freexplorer\-rs.rules\fR). En macOS arráncala con sudo. Los archivos que se pongan en la línea de comandos se abren como los cargados con
 \fBLoad backup...\fR. El disco desde el que arranca el ordenador, y cualquier disco con letras de unidad o sistemas de archivos
 montados, no se pueden escribir desde la ventana. Los textos de la ventana están en inglés.
 .SH BOTONES
@@ -41,7 +42,7 @@ explorador de archivos (\fBmount\fR). Desmonta antes de desconectar el disco. Lo
 \fBAllow writing when mounting\fR, que nunca se recuerda.
 .TP
 .B Mount options...
-Dónde montar, el modo de prueba, acortar nombres de más de 42 caracteres, y a quién pertenecen los archivos con una máscara de
+Dónde montar, el modo de prueba, ver los borrados (solo lectura), acortar nombres de más de 42 caracteres, y a quién pertenecen los archivos con una máscara de
 permisos. Lo elegido se recuerda.
 .TP
 .B Try-out changes...
@@ -49,7 +50,8 @@ Aparece mientras el modo de prueba está activado, con las particiones desmontad
 \fBApply to the drive...\fR (\fBdiff apply\fR, tras una copia de seguridad verificada) y \fBDiscard changes...\fR (\fBdiff discard\fR).
 .TP
 .B Check
-Busca daños en la partición seleccionada (\fBfsck\fR sin \fB\-\-fix\fR).
+Busca daños en la partición seleccionada (\fBfsck\fR). Si encuentra algo, \fBRepair...\fR lo arregla preguntando cada
+cosa (\fBfsck \-\-fix\fR).
 .TP
 .B Label...
 Muestra o cambia la etiqueta del volumen, 15 caracteres como máximo (\fBlabel\fR). La partición tiene que estar desmontada.
@@ -58,8 +60,8 @@ Muestra o cambia la etiqueta del volumen, 15 caracteres como máximo (\fBlabel\f
 Borra las particiones marcadas, o solo la partición de compatibilidad con Xbox 1 (\fBformat\fR). Antes hay que escribir el nombre
 del disco. No sirve para memorias USB.
 .PP
-Reparar un volumen (\fBfsck \-\-fix\fR), buscar archivos borrados (\fBrecover\fR) y las órdenes de archivos (\fBget\fR, \fBput\fR) solo
-están en el programa de línea de comandos.
+\fIBrowse...\fR enseña las carpetas de una partición sin montarla, copia archivos hacia dentro y hacia fuera (saltando
+las partes ilegibles si se pide), los borra, renombra y mueve, y crea carpetas.
 .SH ARCHIVOS
 .TP
 .I settings.json
