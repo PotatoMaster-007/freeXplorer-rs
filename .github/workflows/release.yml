@@ -54,14 +54,14 @@ jobs:
             archive: zip
             format: false
           - label: macOS Intel x86_64
-            runner: macos-15-intel
+            runner: macos-26-intel
             os: macos
             target: x86_64-apple-darwin
             asset_name: macos-x86_64
             archive: tar.gz
             format: false
           - label: macOS Apple Silicon ARM64
-            runner: macos-15
+            runner: macos-26
             os: macos
             target: aarch64-apple-darwin
             asset_name: macos-aarch64
