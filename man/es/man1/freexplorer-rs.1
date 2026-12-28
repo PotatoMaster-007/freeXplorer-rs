@@ -14,8 +14,8 @@ carpeta). Los archivos \fBData0000\fR, \fBData0001\fR y así sucesivamente se le
 puede formatear ni restaurar una copia de seguridad sobre ella. \fBinfo --find-volumes\fR lee todo el disco y dice dónde está
 cada volumen.
 Los discos físicos necesitan root (o un símbolo con permisos de administrador). Las particiones de un disco de consola se
-llaman \fBcontent\fR, \fBcompat\fR, \fBsysext\fR y \fBsysext2\fR (\fBsyscache\fR y \fBgamecache\fR también aparecen en la lista,
-pero en un disco duro no son FATX), y también valen los nombres cortos de fatx: \fBx2\fR, \fBx1\fR, \fBse1\fR, \fBse2\fR,
+llaman \fBcontent\fR, \fBcompat\fR, \fBsysext\fR y \fBsysext2\fR (\fBsyscache\fR y \fBgamecache\fR también aparecen en la lista;
+en un disco duro solo se pueden leer, y solo si algo las formateó como FATX), y también valen los nombres cortos de fatx: \fBx2\fR, \fBx1\fR, \fBse1\fR, \fBse2\fR,
 \fBsc\fR, \fBgc\fR y \fBxdv\fR. Una unidad de memoria tiene \fBsyscache\fR y \fBcontent\fR, y un disco de kit de desarrollo
 tiene \fBdashboard\fR (\fBxdv\fR) y \fBcontent\fR. Todo es de solo lectura salvo que la orden cambie cosas.
 .PP
@@ -38,28 +38,34 @@ que suele ser el modo 4K de un adaptador.
 .B info \fIdestino\fR [--usage] [--find-volumes]
 Muestra las particiones de un disco o imagen y, para un disco, cómo se direcciona. \fB--usage\fR añade cuánto se usa de cada
 partición. \fB--find-volumes\fR lee todo el disco y dice dónde está cada volumen XTAF o FATX, para un disco que no se reconoce.
-Cuando los hay, muestra además el modelo, firmware, serie y sectores del sector de seguridad de un disco duro y, en una memoria
+Cuando los hay, muestra además el modelo, firmware, serie, sectores, logo y firma del sector de seguridad de un disco duro (la firma no se comprueba) y, en una memoria
 USB, quién la configuró, su ID de dispositivo y sus velocidades.
 .TP
-.B recover \fIdestino\fR [partición] [--extract \fIcarpeta\fR] [--path \fItexto\fR] [--only-intact] [--all] [--no-leaked-chains] [--restore [--uncertain] [--allow-pc-disk]]
+.B recover \fIdestino\fR [partición] [--extract \fIcarpeta\fR] [--path \fItexto\fR] [--only-intact] [--all] [--by-date] [--leaked-as-free | --no-leaked-chains] [--restore [--uncertain] [--allow-pc-disk]]
 Busca archivos y carpetas que se borraron. Solo \fB--restore\fR escribe en el disco. Una entrada borrada conserva su nombre, tamaño y fecha pero
 no su lista de clústeres, así que se adivina desde el primer clúster, tomando los libres uno tras otro. Cada uno se califica
 \fBintact\fR (sus clústeres estaban libres y seguidos), \fBscattered\fR (hubo que saltar clústeres en uso), \fBcontested\fR
 (la suposición de otro archivo borrado tiene algunos de los mismos clústeres) o \fBlost\fR (nada que leer). \fB--extract\fR copia
 lo que se puede leer a una carpeta de este ordenador, con un \fBrecovery-report.txt\fR. \fB--path\fR se queda con lo que tenga el
 texto en su ruta, \fB--all\fR lista también lo perdido y \fB--only-intact\fR deja fuera el resto.
+\fB--by-date\fR deja al archivo modificado más tarde los clústeres que quieren dos (lo que hace fatx sin \fB--nodate\fR),
+\fB--leaked-as-free\fR cuenta como libres los clústeres que no son de nadie (fatx \fB--nolost\fR) y
+\fB--no-leaked-chains\fR no incorpora sus cadenas.
 \fB--restore\fR devuelve los intactos a su sitio, con las carpetas borradas en que están, y luego comprueba el
 volumen. \fB--uncertain\fR devuelve también los dispersos y disputados, que pueden tener datos de otro. No
 escribe en los clústeres de datos. Se puede ensayar antes con \fB--diff\fR.
 .TP
-.B fsck \fIdestino\fR [partición] [--fix [--auto | --yes | --no]]
-Comprueba si una partición tiene daños. \fB--fix\fR pregunta cada reparación antes de hacerla, y no se cambia nada a lo que no
+.B fsck \fIdestino\fR [partición] [--fix [--auto | --yes | --no] | --no-fat]
+Comprueba si una partición tiene daños. \fB--no-fat\fR (o \fB-f\fR) es para una FAT dañada: solo se comprueba lo que dicen
+las carpetas, y con ella no se puede arreglar nada. \fB--fix\fR pregunta cada reparación antes de hacerla, y no se cambia nada a lo que no
 se haya dicho que sí. Corta una cadena que va mal, pone un tamaño a lo que contiene la cadena, le da a un archivo su propia copia
 de los clústeres que comparte con otro, marca como borradas las entradas de una carpeta que tienen una longitud de nombre que
 ninguna entrada puede tener (que es lo que impide leer la carpeta), y mueve los clústeres que nadie usa a una carpeta
 \fBlost_found\fR como archivos llamados \fBFILE000\fR y así. Cuando no se quiere marcar esas entradas, o una carpeta tiene más
 entradas de las que lee una consola, la carpeta se puede terminar o sacar: lo que contenía también se mueve a \fBlost_found\fR, y
 \fBlost_found/README.txt\fR dice qué carpeta era. Los clústeres que nadie usa solo se miran cuando ya no quedan errores.
+En un volumen de 360, una cadena que acabe en algo distinto de 0xFFFF (o 0xFFFFFFFF) se informa como daño, y se escribe
+la marca correcta en su lugar.
 \fB--auto\fR responde que sí a lo que no pierde nada y deja el resto. \fB--yes\fR responde que sí a todas las preguntas, salvo a
 liberar clústeres que nadie usa, que nunca hace. \fB--no\fR responde que no a todas, lo que muestra qué se preguntaría. Prueba
 una reparación antes con \fB--diff\fR, o haz una copia del disco.
@@ -103,11 +109,11 @@ todo lo que borraría antes de borrar nada, y se niega, sin borrar nada, si una 
 .B mount \fIdestino\fR [partición|all] [opciones]
 Muestra una partición como una carpeta (o una letra de unidad en Windows). Mira OPCIONES DE MONTAJE.
 .TP
-.B format \fIdestino\fR (--all | --partitions \fIa,b\fR | --whole) [--label \fINOMBRE\fR] [--cluster-size \fI16K\fR] [--content-size \fI100G\fR] [--dry-run] [--yes] [--confirm \fI"disk 3"\fR]
+.B format \fIdestino\fR (--all | --partitions \fIa,b\fR | --whole) [--label \fINOMBRE\fR] [--cluster-size \fI16K\fR] [--content-size \fI100G\fR] [--dry-run] [--yes | --no] [--confirm \fI"disk 3"\fR]
 Borra y organiza un disco de consola: \fB--all\fR todas las particiones, \fB--partitions\fR solo las nombradas (\fBcompat\fR rehace
 solo la partición de compatibilidad con Xbox 1), \fB--whole\fR un volumen sobre toda una imagen (solo imágenes) y \fB--dry-run\fR no
 escribe nada. Lista lo que se va a borrar y pide confirmación: un disco necesita que escribas su nombre o \fB--confirm\fR, una
-imagen necesita que escribas \fByes\fR o \fB--yes\fR. No sirve para memorias USB. No acepta las opciones de OPCIONES DE TODOS LOS
+imagen necesita que escribas \fByes\fR o \fB--yes\fR; \fB--no\fR responde que no de antemano, así que solo se muestra el plan. No sirve para memorias USB. No acepta las opciones de OPCIONES DE TODOS LOS
 DESTINOS.
 .TP
 .B new-image \fIarchivo\fR --size \fI8G\fR [--partition]
@@ -117,22 +123,22 @@ con \fB--partition\fR, una sola partición.
 .B backup \fIdestino\fR \fIarchivo\fR [--no-verify] [--no-sparse] [--tolerate-read-errors [--max-unreadable \fITAMAÑO\fR]]
 Guarda todo el disco, con todas sus particiones, en un archivo, con un archivo \fB.sha256\fR al lado. Mira COPIAS DE SEGURIDAD.
 .TP
-.B rescue \fItarget\fR \fIfile\fR [--map \fIFILE\fR] [--retries \fIN\fR] [--reverse]
+.B rescue \fIdestino\fR \fIarchivo\fR [--map \fIFILE\fR] [--retries \fIN\fR] [--reverse]
 Saca a una imagen lo que se pueda de un disco que falla, como GNU ddrescue: primero lo que se lee bien y luego lo
-dañado, sector a sector. El mapa (por defecto \fIfile\fR.map) usa el formato de ddrescue; el mismo comando sigue donde
+dañado, sector a sector. El mapa (por defecto \fIarchivo\fR.map) usa el formato de ddrescue; el mismo comando sigue donde
 se quedó. \fB\-\-retries\fR pide los sectores malos N veces más, \fB\-\-reverse\fR empieza por el final. El disco solo se
 lee. La imagen queda marcada como incompleta mientras falte algo.
 .TP
 .B restore \fIarchivo\fR \fIdestino\fR [--keep-header] [--no-verify] [--allow-incomplete] [--confirm \fI"disk 3"\fR] [--yes]
 Escribe una copia de seguridad en un disco. Mira COPIAS DE SEGURIDAD.
 .TP
-.B diff list \fIdestino\fR --diff \fIARCHIVO\fR [partición]
+.B diff list \fIdestino\fR --diff \fIARCHIVO\fR [partición] [--full]
 Muestra lo que los cambios guardados con \fB--diff\fR le harían al disco. Mira CAMBIOS DE PRUEBA.
 .TP
 .B diff apply \fIdestino\fR \fIARCHIVO\fR \fIcopia\fR [--confirm \fI"disk 3"\fR] [--yes]
 Escribe esos cambios en el disco, tras una copia de seguridad verificada de él. Mira CAMBIOS DE PRUEBA.
 .TP
-.B diff undo \fItarget\fR \fIFILE\fR \fIbackup\fR [--confirm \fI"disk 3"\fR] [--yes]
+.B diff undo \fIdestino\fR \fIARCHIVO\fR \fIcopia\fR [--confirm \fI"disk 3"\fR] [--yes]
 Deshace lo aplicado: copia de vuelta desde la copia de seguridad previa solo los bloques escritos. Se niega si el
 disco se escribió después.
 .TP
@@ -168,9 +174,9 @@ Con \fBfsck \-\-fix\fR hace falta \fB\-\-yes\fR, \fB\-\-no\fR o \fB\-\-auto\fR. 
 Con \fB\-\-diff\fR nunca se escribe en el disco, y los cambios van a un archivo. Tres órdenes se ocupan de él después.
 .TP
 .B diff list
-Compara los cambios con el disco y lista lo que se añadió (\fB+\fR), cambió (\fB~\fR) o quitó (\fB\-\fR). Se lee cada archivo en los
-dos lados, que es la única forma de estar seguro de lo que difiere, así que un disco grande tarda. Se puede parar, y no escribe
-nada.
+Compara los cambios con el disco y lista lo que se añadió (\fB+\fR), cambió (\fB~\fR) o quitó (\fB\-\fR).
+Solo se leen los archivos que pueden diferir: uno que ocupa los mismos sitios en los dos lados, sin que ninguno haya cambiado,
+tiene el mismo contenido. \fB\-\-full\fR lee todos los archivos. Se puede parar, y no escribe nada.
 .TP
 .B diff apply
 Pide confirmación (un disco real necesita que escribas su nombre o lo des con \fB\-\-confirm\fR, una imagen acepta \fB\-\-yes\fR),
@@ -224,6 +230,7 @@ Permite escribir. Sin ella los montajes son de solo lectura.
 .B \-\-deleted
 Muestra también los archivos y carpetas borrados que aún se pueden leer, en su sitio, para copiarlos fuera, como
 \fBfusefatx \-r\fR (Linux y macOS). El montaje es de solo lectura, así que no se puede usar con \fB\-\-rw\fR.
+Admite \fB\-\-by\-date\fR, \fB\-\-leaked\-as\-free\fR y \fB\-\-no\-leaked\-chains\fR, como \fBrecover\fR.
 .TP
 .BI \-\-folder " RUTA"
 Monta en esta carpeta (Linux y macOS). \fB\-\-letter X:\fR es el equivalente de Windows.

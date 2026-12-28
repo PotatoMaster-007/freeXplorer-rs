@@ -125,11 +125,12 @@ Para practicar sin arriesgar nada: `freexplorer-rs new-image practica.img --size
 
 Para compilarlo tú mismo necesitas [Rust](https://rustup.rs) 1.95 o más reciente: mira [docs/es/COMPILAR.md](docs/es/COMPILAR.md).
 
-## Aviso sobre memorias USB pequeñas
+## Sin probar con hardware (cambios del 27 de diciembre)
 
-Según la wiki de Velocity-Next, la consola usa entradas de FAT de 4 bytes en la partición de datos de una memoria USB sea
-cual sea su tamaño. Este programa usa 2 bytes cuando la partición mide menos de 1 GiB (con clústeres de 16 KiB). Hasta que
-se compruebe con una memoria real, **no escribas en una memoria así**: mira la
+La FAT de 4 bytes en memorias USB pequeñas, el aviso de `fsck` por finales de cadena no válidos y la lectura del logo y la
+firma del sector de seguridad compilan y pasan sus pruebas con imágenes simuladas, pero **no se han probado con hardware
+real**. Antes de escribir en una memoria USB con menos de 1 GiB de datos, comprueba que `ls` muestra lo que puso la consola.
+Lo mismo vale para la apertura en solo lectura de las cachés de un disco duro. Más en la
 [comparativa](docs/es/COMPARATIVA.md#1-cumple-esta-versión-los-estándares).
 
 ## Fuentes

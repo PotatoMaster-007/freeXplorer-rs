@@ -50,6 +50,7 @@ pub fn format(args: &[String], ctx: &mut Context) -> Outcome {
         "content-size",
         "dry-run",
         "yes",
+        "no",
         "confirm",
         "allow-pc-disk",
         "compat-flavor",
@@ -72,7 +73,14 @@ pub fn format(args: &[String], ctx: &mut Context) -> Outcome {
     }
 
     let dry_run = a.has("dry-run");
-    let target = Target::open(spec, !dry_run, a.has("allow-pc-disk"))?;
+    let declined = a.has("no");
+    if declined && (a.has("yes") || a.has("confirm")) {
+        return Err(CliError::Usage(
+            "--no answers the question with no, it can't go with --yes or --confirm".into(),
+        ));
+    }
+    // with a no given beforehand nothing is going to be written
+    let target = Target::open(spec, !dry_run && !declined, a.has("allow-pc-disk"))?;
     if target.usb {
         return Err(CliError::Failed(
             "a USB drive can't be formatted here. format lays a drive out like a console's hard drive, and on a \
@@ -154,7 +162,7 @@ pub fn format(args: &[String], ctx: &mut Context) -> Outcome {
     }
 
     say!(ctx, "Everything on the partitions listed above will be erased.");
-    if !confirm(ctx, &target, a.get("confirm"), a.has("yes")) {
+    if declined || !confirm(ctx, &target, a.get("confirm"), a.has("yes")) {
         say!(ctx, "Not confirmed, nothing was changed.");
         return Ok(1);
     }

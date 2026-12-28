@@ -71,6 +71,12 @@ archivos montados) no se pueden escribir desde la ventana.
 | **Recover...** | busca archivos borrados en la partición seleccionada. Mira más abajo. Necesita la partición desmontada | `recover` |
 | **Format...** | borra particiones. Mira más abajo | `format` |
 
+## Cachés de la consola
+
+La *System Cache* o *Game Cache* de un disco duro que tenga un volumen FATX aparece como *Console cache, read-only*. Se puede
+explorar, comprobar, copiar desde ella y montar, siempre en solo lectura; añadir, renombrar, borrar, etiquetar y reparar se
+rechazan.
+
 ## Repair
 
 *Repair...*, en la ventana con el resultado de *Check*, hace lo mismo que `fsck --fix`: pregunta antes de cada arreglo, diciendo

@@ -233,7 +233,7 @@ pub fn mount_with(
     }
     let view = extra
         .show_deleted
-        .then(|| crate::fuse::deleted_view(&mut volume))
+        .then(|| crate::fuse::deleted_view(&mut volume, extra.find))
         .transpose()
         .map_err(|e| MountError(format!("couldn't look for deleted files: {e}")))?;
     let deleted = view.as_ref().map(|v| (v.len(), v.notes.clone()));

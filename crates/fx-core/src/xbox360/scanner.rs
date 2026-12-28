@@ -46,7 +46,12 @@ impl DetectedPartition {
     }
 
     pub fn can_mount(&self) -> bool {
-        self.spec.is_fatx() && self.has_signature
+        self.has_signature
+    }
+
+    /// A hard drive's console cache that has a volume in it. Those are only ever read.
+    pub fn read_only(&self) -> bool {
+        !self.spec.is_fatx() && self.has_signature
     }
 }
 
@@ -93,15 +98,22 @@ pub fn scan(device: &dyn BlockDevice) -> Result<DriveScan> {
     let mut found = Vec::new();
     let mut any_fatx = false;
 
-    for spec in layout::partitions(visible) {
+    for mut spec in layout::partitions(visible) {
         if spec.length == 0 || spec.end() > device.len() {
             continue;
         }
         if !spec.is_fatx() {
+            // a title can format a cache as FATX, so it is looked at. It isn't what makes a
+            // drive a console's, which is why `any_fatx` is left alone
+            let flavor = signature_at(device, spec.offset)?;
+            if flavor.is_some() {
+                spec.length = spec.length.min(layout::CACHE_VOLUME_LENGTH);
+                spec.description = "Console cache with a volume in it. Only read.";
+            }
             found.push(DetectedPartition {
                 spec,
-                has_signature: false,
-                flavor: None,
+                has_signature: flavor.is_some(),
+                flavor,
             });
             continue;
         }
@@ -248,12 +260,26 @@ pub fn open_partition(device: &Device, partition: &DetectedPartition, writable: 
             format!("{} has no FATX signature", partition.name()),
         ));
     }
+    if partition.read_only() {
+        if writable {
+            return Err(Error::fatx(
+                ErrorKind::ReadOnly,
+                format!("{} is a console cache, it is only opened for reading", partition.name()),
+            ));
+        }
+        return open_cache(device, partition);
+    }
 
     let alternative = (device.len() - partition.offset()) / 512 * 512;
     let can_retry = partition.id() == layout::CONTENT_ID && alternative != partition.length();
+    let usb_data = partition.id() == layout::CONTENT_ID && partition.offset() == layout::USB_CONTENT_OFFSET;
     let open = |length: u64| -> Result<FatxVolume> {
         let slice: Device = Arc::new(SliceDevice::new(device.clone(), partition.offset(), length, writable)?);
-        FatxVolume::open(slice, writable)
+        if usb_data {
+            FatxVolume::open_usb_data(slice, writable)
+        } else {
+            FatxVolume::open(slice, writable)
+        }
     };
 
     let mut primary_opened = false;
@@ -291,6 +317,49 @@ pub fn open_partition(device: &Device, partition: &DetectedPartition, writable: 
         )),
         Err(err) => Err(err),
     }
+}
+
+/// The volume in a console cache. The console makes it as long as its cache partition, 2 GiB,
+/// and `fatx` makes the game cache one longer. The length decides where the data starts, so the
+/// one whose root directory holds something is taken, and the console's when neither does.
+fn open_cache(device: &Device, partition: &DetectedPartition) -> Result<FatxVolume> {
+    let mut lengths = vec![partition.length()];
+    if partition.id() == layout::GAME_CACHE_ID {
+        lengths.push(layout::GAME_CACHE_LENGTH);
+    }
+    let mut blank = None;
+    let mut failure = None;
+    for length in lengths {
+        if partition.offset() + length > device.len() {
+            continue;
+        }
+        let slice: Device = Arc::new(SliceDevice::new(device.clone(), partition.offset(), length, false)?);
+        let mut volume = match FatxVolume::open(slice, false) {
+            Ok(volume) => volume,
+            Err(err) if err.kind().is_some() => {
+                failure = Some(err);
+                continue;
+            }
+            Err(err) => return Err(err),
+        };
+        if volume.root_looks_sane() {
+            if volume.root_has_entries() {
+                return Ok(volume);
+            }
+            blank.get_or_insert(volume);
+        }
+    }
+    blank.ok_or_else(|| {
+        failure.unwrap_or_else(|| {
+            Error::fatx(
+                ErrorKind::Corrupt,
+                format!(
+                    "{} has the signature of a volume but no plausible root directory, it isn't opened",
+                    partition.name()
+                ),
+            )
+        })
+    })
 }
 
 /// Where on a drive a volume's signature is, at every sector, wherever that is and whatever

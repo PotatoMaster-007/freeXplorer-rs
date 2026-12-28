@@ -182,6 +182,9 @@ impl PartRow {
                 if m.read_only { "read-only" } else { "read/write" }
             );
         }
+        if self.detected.read_only() {
+            return "Console cache, read-only".into();
+        }
         if !self.detected.spec.is_fatx() {
             return "Cache, not browsable".into();
         }
@@ -1106,6 +1109,7 @@ impl MountChoices {
             mask: parse_mask(&self.mask),
             fuse_options: Vec::new(),
             show_deleted: self.show_deleted && !cfg!(windows),
+            find: Default::default(),
         }
     }
 
@@ -1810,6 +1814,9 @@ mod tests {
                 model: String::new(),
                 serial: "WD-TEST".into(),
                 claimed_length: 4 << 20,
+                logo_hash: [0; 20],
+                logo: None,
+                signature: [0; 256],
             },
         );
         let mut form = RestoreForm::new(info);

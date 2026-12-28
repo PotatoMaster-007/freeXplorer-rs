@@ -13,7 +13,7 @@ Este documento compara esta versión (1.0.0-rc.3) con lo que se sabe del formato
 4. **FATX**: proyecto de SourceForge de Christophe Duverger, versión 1.20.
 5. **freeXplorer-rs original**: repositorio `AlvaroEPena/freeXplorer-rs`, versión 1.0.0, del que parte este fork.
 
-Actualizado el 27 de diciembre de 2026.
+Actualizado el 28 de diciembre de 2026.
 
 ## Cómo leer esto, y de dónde sale cada dato
 
@@ -33,15 +33,16 @@ Actualizado el 27 de diciembre de 2026.
 - **FATXplorer:** no hay código que leer y no lo ejecuté. ✅ significa «el autor lo anuncia».
 - **FATX:** código y manuales, revisados el 21 de diciembre sin compilarlo. Su columna no se ha vuelto a revisar.
 - **Original:** código compilado y probado el 21 de diciembre (225 pruebas).
-- **Esta versión:** el proyecto informa de 584 pruebas que pasan. Al actualizar la documentación solo se leyó el código,
-  sin compilarlo. **Nada de este documento se comprobó con un disco real propio.**
+- **Esta versión:** pasan 599 pruebas (Rust 1.100.1, Linux x86_64), y `cargo fmt --check` y `cargo clippy -D warnings` no
+  dan avisos (28 de diciembre). † marca lo que solo se ha probado con imágenes simuladas. **Nada de este documento se
+  comprobó contra un disco real propio.**
 
 Todos los enlaces están reunidos en la [sección 11](#11-fuentes-y-enlaces).
 
 ## 1. ¿Cumple esta versión los estándares?
 
-En casi todo sí. Hay **un fallo que conviene atender antes de escribir en una memoria USB** y algunos puntos a medias o sin
-confirmar.
+En casi todo sí. Queda **un punto cumplido solo en parte**, las cachés del disco duro, y varios **sin probar en hardware
+real** (marcados con †).
 
 ### Disco y particiones
 
@@ -49,9 +50,9 @@ confirmar.
 |---|---|---|---|
 | Particiones FATX de un disco duro: SysExt `0x10C080000`, SysExt2 `0x118EB0000`, Xbox 1 `0x120EB0000`, Content `0x130EB0000` | Velocity-Next, free60 | las mismas | ✅ |
 | Clústeres de 16 KiB en esas particiones | Velocity-Next | así las formatea | ✅ |
-| Cachés: SFCX de fábrica; mirar siempre la firma, y la FAT, antes de fiarse | Velocity-Next, FATXplorer | no lee la firma | ❌ |
+| Cachés: SFCX de fábrica; mirar siempre la firma, y la FAT, antes de fiarse | Velocity-Next, FATXplorer | comprueba la firma y que la carpeta raíz tenga sentido y las abre en solo lectura; no mira antes la FAT † | 🟡 |
 | Desplazamientos en una USB y cabecera de un disco de kit | free60 | los mismos | ✅ |
-| Sector de seguridad en `0x2000`: serie, firmware, modelo, sectores, logo y firma | Velocity-Next, free60 | lee serie, firmware, modelo y sectores (`info`); no el logo ni la firma | 🟡 |
+| Sector de seguridad en `0x2000`: serie, firmware, modelo, sectores, logo y firma | Velocity-Next, free60 | lee todo, el logo con su hash (`info`); la firma no se comprueba † | ✅ |
 | Caché de sistema de una unidad de memoria: SFCX | free60 | SFCX, salvo que lleve la firma `XTAF` | ✅ |
 
 ### Volumen y FAT
@@ -61,8 +62,8 @@ confirmar.
 | Cabecera `XTAF` en *big-endian*; FAT en `partición + 0x1000` | Velocity-Next, free60 | igual | ✅ |
 | Clústeres de 4 KiB como mínimo | free60 | formatea de 4 a 64 KiB; al abrir admite desde 512 B | ✅ |
 | Entradas de 4 bytes desde `0xFFF0` clústeres y de 2 por debajo | Velocity-Next, free60 | igual | ✅ |
-| **Partición de datos de una USB: entradas de 4 bytes siempre** | Velocity-Next | las elige por tamaño, como en un disco duro | ❌ |
-| Fin de cadena solo `0xFFFF` o `0xFFFFFFFF` | Velocity-Next | escribe eso, pero al leer acepta desde `0xFFF8` | 🟡 |
+| **Partición de datos de una USB: entradas de 4 bytes siempre** | Velocity-Next | 4 bytes, salvo que la tabla muestre entradas de 2 † | ✅ |
+| Fin de cadena solo `0xFFFF` o `0xFFFFFFFF` | Velocity-Next | `fsck` marca los demás como daño y los corrige; al leer aún los acepta para poder sacar el archivo † | ✅ |
 | Clúster libre, fuera de rango o repetido dentro de una cadena: daño | Velocity-Next | lo trata como daño | ✅ |
 | Un archivo vacío no tiene cadena | Velocity-Next | igual | ✅ |
 
@@ -79,30 +80,32 @@ confirmar.
 
 ### Lo que no cumple o está por confirmar
 
-1. **Memorias USB pequeñas.** Según la wiki de Velocity-Next, la consola usa siempre entradas de 4 bytes en la partición de
-   datos de una USB. Este programa usa 2 bytes cuando hay menos de `0xFFF0` clústeres (con clústeres de 16 KiB, una
-   partición de menos de 1 GiB). Si la wiki está en lo cierto, ahí leería mal y **escribir podría dañar los datos**. Sus
-   pruebas no lo detectan porque formatean y leen con el mismo cálculo. No escribas en una memoria así hasta compararla con
-   una preparada por la consola.
-2. **Fin de cadena.** Una cadena que acabe en un valor de `0xFFF8` a `0xFFFE` se da por buena; según Velocity-Next, la
-   consola la vería dañada. Bastaría con que `fsck` avisara.
-3. **Cachés del disco duro.** No se leen aunque tengan FATX (pendiente, sección 7).
+1. **Cachés del disco duro †.** Se abren en solo lectura cuando empiezan por `XTAF` y la carpeta raíz tiene sentido, pero
+   no se comprueba antes la FAT (un `fsck` sobre ellas sí la mira). Falta confirmar con un disco real dónde empiezan y cuánto
+   miden esos volúmenes.
+2. **Memorias USB pequeñas †.** La regla de los 4 bytes viene de la wiki de Velocity-Next. El programa mira además el
+   comienzo de la tabla: si empieza como una de 2 bytes (`FFF8`), la lee así, para no romper una memoria que no cumpla la
+   regla. Antes de escribir en una memoria con menos de 1 GiB de datos, comprueba que `ls` muestra lo que puso la consola.
+3. **Fin de cadena †.** Si en un disco que solo ha tocado la consola `fsck` marcara muchas cadenas por este motivo, la regla
+   estaría equivocada: no uses `--fix` y anótalo. Los volúmenes de Xbox original se siguen aceptando desde `0xFFF8`.
+4. **Logo y firma †.** La posición de la longitud del logo sale de free60, que no dice en qué orden van sus bytes, y no se ha
+   visto que su hash coincida en un disco real. La firma se muestra, pero no se comprueba: haría falta la clave de Microsoft.
 
 ## 2. Cosas de Velocity-Next que se podrían agregar
 
 Ordenadas por lo que aportan al trabajo con discos reales de 360:
 
-1. **Entradas de 4 bytes en la partición de datos de una USB**, después de confirmarlo con una memoria real.
-2. **Cachés del disco duro en solo lectura**, comprobando la firma y que la FAT tenga sentido antes de abrirlas.
-3. **Aviso de finales de cadena no válidos** en `fsck`.
-4. **Nombres legibles**: tipo de contenido de cada carpeta y nombre del juego sacado de sus propios paquetes, sin Internet.
-5. **Leer paquetes STFS y SVOD** (partidas, DLC, Juegos a la carta): título, miniatura y comprobación de sus hashes para
+1. **Comprobar la FAT antes de abrir una caché del disco duro** (ya se abren en solo lectura, tras mirar la firma y la
+   carpeta raíz).
+2. **Nombres legibles**: tipo de contenido de cada carpeta y nombre del juego sacado de sus propios paquetes, sin Internet.
+3. **Leer paquetes STFS y SVOD** (partidas, DLC, Juegos a la carta): título, miniatura y comprobación de sus hashes para
    detectar archivos dañados.
-6. **Perfiles y destino correcto**: avisar de partidas sin su perfil (`FFFE07D1/00010000/<XUID>`) y colocar cada paquete en
+4. **Perfiles y destino correcto**: avisar de partidas sin su perfil (`FFFE07D1/00010000/<XUID>`) y colocar cada paquete en
    su carpeta al copiarlo.
 
-Dos puntos de la lista anterior ya están hechos en esta versión: el modelo y el firmware del sector de seguridad en `info`,
-y el ayudante que pide privilegios solo para abrir el disco.
+Ya están hechos de la lista anterior: modelo y firmware del sector de seguridad en `info`, el ayudante que pide privilegios,
+las cachés del disco duro en solo lectura, las entradas de 4 bytes en USB y el aviso de finales de cadena no válidos (los
+tres últimos sin probar en hardware real).
 
 Firmar o rehacer firmas de paquetes queda fuera de esta lista: necesita claves de consola y no hace falta para gestionar
 discos. Velocity-Next es GPL-3.0, compatible con la licencia de este fork; si se toma código suyo, hay que dar el crédito y
@@ -193,7 +196,7 @@ cambiar la frase del README que dice que no hay código de otras herramientas.
 | Etiqueta | ❔ | ✅ nombre del dispositivo (`name.txt`) | ✅ `-l` | ✅ `--label` | ✅ `--label` |
 | Limitar el tamaño de Content | ❔ | 🟡 permite ajustar tamaños de partición (documentado sobre todo para Xbox original) | 🟡 `--size` (solo con `--offset` o con una imagen) | ✅ `--content-size` | ✅ `--content-size` |
 | Ensayo sin escribir | ❔ | ❔ | ✅ `-t` | ✅ `--dry-run` | ✅ `--dry-run` |
-| Preguntas / automático | ❔ | asistente gráfico | `-a`, `-n`, `-y` | pide escribir `disk N`; `--confirm`, `--yes` | pide escribir `disk N` o `yes`; `--confirm`, `--yes` |
+| Preguntas / automático | ❔ | asistente gráfico | `-a`, `-n`, `-y` | pide escribir `disk N`; `--confirm`, `--yes` | pide escribir `disk N` o `yes`; `--confirm`, `--yes`, `--no` (`-n`) |
 | Imagen vacía para practicar | ❔ | ✅ crea y formatea un archivo (beta 15) | 🟡 formatea un archivo normal que ya exista (`--table file`); no vi un comando que lo cree | ✅ `new-image` | ✅ `new-image` |
 
 ### Etiqueta del volumen
@@ -227,7 +230,7 @@ cambiar la frase del README que dice que no hay código de otras herramientas.
 | Carpeta ilegible (entradas con nombre imposible) | ❔ | ❔ | ❔ | ❌ (solo avisa de que no puede leerla) | ✅ marcar las entradas como borradas |
 | Carpeta ilegible que no se salva | ❔ | ❔ | ❔ | ❌ | ✅ sacarla del árbol conservando sus clústeres y una nota en `lost_found/README.txt` |
 | Carpeta con más de 4096 entradas | su wiki pone el tope en 4096 | ✅ admite más de 4096 si el tamaño de clúster lo permite (beta 20) | ❔ | ❌ | ✅ terminarla tras las 4096 que lee la consola |
-| Desactivar la comprobación de la FAT | ❔ | ❔ | ✅ `-f` | ❌ | ❌ |
+| Desactivar la comprobación de la FAT | ❔ | ❔ | ✅ `-f` | ❌ | ✅ `--no-fat` (`-f`), solo para mirar |
 | Pruebas de reparación con daños al azar | ❔ | ❔ | ❔ | ❌ | ✅ hasta 20.000 volúmenes dañados por prueba |
 
 ### Recuperar archivos borrados
@@ -235,11 +238,11 @@ cambiar la frase del README que dice que no hay código de otras herramientas.
 |  | Velocity-Next | FATXplorer | FATX | Original | Esta versión |
 |---|---|---|---|---|---|
 | Buscar borrados | ❔ | ✅ *Recovery View* (2.5), gratis | ✅ `unrm.fatx` | ❌ | ✅ `recover` |
-| Cómo adivina los clústeres | ❔ | ❔ | ✅ desde el primero, los libres hasta llegar al tamaño; la fecha manda (`--nodate` lo quita) | — | ✅ lo mismo, y un archivo y otro se comparan sin quitarle clústeres a ninguno |
+| Cómo adivina los clústeres | ❔ | ❔ | ✅ desde el primero, los libres hasta llegar al tamaño; la fecha manda (`--nodate` lo quita) | — | ✅ lo mismo; la fecha manda solo con `--by-date`, y sin ella se comparan sin quitarle clústeres a ninguno |
 | Dice lo seguro que está de cada uno | ❔ | 🟡 comprueba a petición si un elemento se sobrescribió | ❔ (el manual no habla de niveles) | — | ✅ `intact`, `scattered`, `contested`, `lost` |
 | Recuperar a una carpeta del PC | ❔ | ✅ | ✅ `--local` (no escribe en el disco) | — | ✅ `--extract`, con un informe de lo que vale cada archivo |
 | **Restaurar en su sitio dentro del volumen** | ❔ | ❔ | ✅ (por defecto en `unrm`) | — | ✅ `--restore` (solo intactos; `--uncertain` para el resto) |
-| Incluir cadenas de clústeres sueltas | ❔ | ❔ | ✅ (`--nolost` lo quita) | — | ✅ (`--no-leaked-chains` lo quita) |
+| Incluir cadenas de clústeres sueltas | ❔ | ❔ | ✅ (`--nolost` lo quita) | — | ✅ (`--no-leaked-chains` las aparta; `--leaked-as-free` es como `--nolost`) |
 | No escribe en el disco al buscar y extraer | ❔ | ❔ | solo con `-l` o `-t` | — | ✅ (solo escribe `--restore` o *Put back*) |
 | Recuperación desde una ventana | ❔ | ✅ (2.5; la beta 3.0 aún no la trae) | ❌ (no tiene ventana) | ❌ | ✅ *Recover...*: marcar, filtrar, copiar o devolver |
 | Entra en bucle con carpetas que se apuntan a sí mismas | ❔ | ❔ | ❔ | — | ✅ corregido (antes sí) |
@@ -269,7 +272,7 @@ cambiar la frase del README que dice que no hay código de otras herramientas.
 
 |  | Velocity-Next | FATXplorer | FATX | Original | Esta versión |
 |---|---|---|---|---|---|
-| Pruebas | 🟡 prueba de humo y generador de cadenas dañadas | ❔ (código cerrado) | ✅ 581 casos (googletest, 9 archivos en `tests/`) y guiones de integración | ✅ 225 (núcleo 158, CLI 27, plataforma 22, ventana 14, montaje 4) | ✅ 584 (núcleo 356, CLI 108, montaje 34, plataforma 34, ventana 52) |
+| Pruebas | 🟡 prueba de humo y generador de cadenas dañadas | ❔ (código cerrado) | ✅ 581 casos (googletest, 9 archivos en `tests/`) y guiones de integración | ✅ 225 (núcleo 158, CLI 27, plataforma 22, ventana 14, montaje 4) | ✅ 599 (núcleo 367, CLI 112, montaje 34, plataforma 34, ventana 52) |
 | Análisis de memoria y concurrencia | ✅ ASan/UBSan en la CI | ❔ | ✅ cobertura, código muerto, sanitizadores, memcheck, helgrind, drd | n.a. (Rust) | n.a. (Rust) |
 | Código `unsafe` | n.a. (C++) | ❔ | n.a. (C++) | 25 bloques, también en Linux y macOS; sin `forbid`/`deny(unsafe_code)` | 10 bloques, todos solo de Windows y aislados; el resto de los crates lo prohíbe el compilador (`forbid`/`deny(unsafe_code)`) |
 | Fuzzing | ✅ LZX y XEX | ❔ | ❔ | ❌ | ✅ `cargo-fuzz`: escáner, volumen (con reparación), lector de cambios y de preferencias; encontró y corrigió un bucle real |
@@ -292,17 +295,15 @@ huérfanas con su perfil. Lo aprovechable está en la sección 2.
 1. **Xbox original completa:** discos de serie, XDK y con tabla de particiones, memorias, formateo (Cerbios y Titan
    incluidos), bloqueo y desbloqueo del disco y restauración de la tabla de particiones.
 2. **Formatos XL de hasta 16 TB**, que requieren consola modificada. Aquí un disco duro de 360 se ve como mucho hasta 2 TiB.
-3. **Particiones de caché de la 360 cuando están en FATX** (depende del juego que las creó). Aquí `syscache` y `gamecache`
-   de un disco duro se dan por no FATX y no se mira si tienen firma `XTAF` (pendiente, sección 7).
-4. **Vista de contenido** (2.5): lee los paquetes (nombre, miniatura, gamertag), coloca cada uno en su carpeta y limpia
+3. **Vista de contenido** (2.5): lee los paquetes (nombre, miniatura, gamertag), coloca cada uno en su carpeta y limpia
    cachés y carpetas vacías.
-5. **Salud del disco:** datos SMART y aviso de disco que falla.
-6. **XDON:** acceso por red al disco que sigue dentro de la consola.
-7. **HDD Maker y SSD Maker:** cambian el firmware de ciertos discos WD y SSD para que una consola sin modificar los acepte.
-8. **Sector de seguridad:** guardarlo, añadirlo, borrarlo o ignorarlo. Aquí solo se lee (y `restore --keep-header` lo
+4. **Salud del disco:** datos SMART y aviso de disco que falla.
+5. **XDON:** acceso por red al disco que sigue dentro de la consola.
+6. **HDD Maker y SSD Maker:** cambian el firmware de ciertos discos WD y SSD para que una consola sin modificar los acepte.
+7. **Sector de seguridad:** guardarlo, añadirlo, borrarlo o ignorarlo. Aquí solo se lee (y `restore --keep-header` lo
    conserva).
-9. **Precargar contenido al formatear** desde un zip o una carpeta.
-10. **Herramientas de bajo nivel** (2.5): sectores, clústeres, copia de la FAT o del sector de arranque y análisis de
+8. **Precargar contenido al formatear** desde un zip o una carpeta.
+9. **Herramientas de bajo nivel** (2.5): sectores, clústeres, copia de la FAT o del sector de arranque y análisis de
     fragmentación (de pago).
 
 Al revés, su material público no documenta Linux ni macOS, línea de comandos, un modo de prueba con revisión, copias con
@@ -310,14 +311,9 @@ suma de comprobación, imágenes reanudables de un disco que falla ni reparació
 
 ### FATX
 
-1. **Elegir por línea de comandos cómo se recupera** (`--nodate`: no dar preferencia a las fechas; `--nofat`: no recuperar
-   cadenas perdidas de la FAT; `--nolost`: no conservar cadenas perdidas). Aquí hay `--no-leaked-chains` pero no el control
-   de fechas.
-2. **Desactivar la comprobación de la FAT** en `fsck` (`-f`), útil si la FAT es lo que está dañado y se quiere ver el resto.
-3. **Responder `no` a todo de una vez** (`-n`) en el formateo: aquí hay `--yes` y la confirmación escrita, pero no el `-n`.
-4. **Código de salida compuesto** por sumas (8 operativo, 16 uso), que permite distinguir causas en un guion.
-5. **Un solo hilo (`-s`) y depuración de FUSE (`-d`)** en el montaje.
-6. **Revisión de calidad de memoria** (valgrind, helgrind, drd, sanitizadores). En Rust casi todo no aplica: esta versión
+1. **Código de salida compuesto** por sumas (8 operativo, 16 uso), que permite distinguir causas en un guion.
+2. **Un solo hilo (`-s`) y depuración de FUSE (`-d`)** en el montaje.
+3. **Revisión de calidad de memoria** (valgrind, helgrind, drd, sanitizadores). En Rust casi todo no aplica: esta versión
    tiene 10 bloques `unsafe`, todos de Windows y en módulos aislados que no han pasado por sanitizadores.
 
 ## 6. Lo que esta versión añade
@@ -388,8 +384,8 @@ No publica una lista de tareas. Lo que sí dice: la beta 3.0 todavía no trae la
 | Orden de escritura del volumen con barreras y bloques de 4096 | pendiente |
 | En la ventana: `fsck --fix`, carpetas nuevas, mover, renombrar y copiar tolerando sectores ilegibles | hecho (26 de diciembre) |
 | Posible integración con [xdvdfs](https://github.com/antangelo/xdvdfs) para discos de juego de Xbox clásico y Xbox 360 | por estudiar (añadido el 24 de diciembre; mira abajo) |
-| Abrir en solo lectura las cachés (`syscache`, `gamecache`) de un disco duro de 360 cuando contengan FATX | pendiente (añadido el 25 de diciembre; mira abajo) |
-| Entradas de 4 bytes en la partición de datos de una USB | por confirmar con una memoria real y corregir (26 de diciembre; sección 1) |
+| Abrir en solo lectura las cachés (`syscache`, `gamecache`) de un disco duro de 360 cuando contengan FATX | hecho (27 de diciembre), probado solo con imágenes |
+| Entradas de 4 bytes en la partición de datos de una USB, fin de cadena estricto, logo y firma | en el código desde el 27 de diciembre; pasan las pruebas con imágenes (28 de diciembre), sin probar en hardware |
 
 #### Posible integración con xdvdfs
 
@@ -414,23 +410,19 @@ cada imagen deben pasar las mismas comprobaciones que un `put` (42 caracteres, c
 
 #### Particiones de caché de un disco duro de 360
 
-Hoy `syscache` (desde `0x80000`, 2 GiB) y `gamecache` (de `0x80080000` a `0x10C080000`) se marcan como SFCX, que es como
-las nombra free60, y ni siquiera se lee su firma. Pero pueden contener volúmenes FATX: FATXplorer las explora cuando están
-formateadas así (depende del juego que las creó), y el proyecto [Velocity-Next](https://github.com/Mordaur/Velocity-Next/wiki/FATX) anota que un disco modificado
-puede tener FATX ahí.
+Desde el 27 de diciembre, `syscache` (`0x80000`) y `gamecache` (`0x80080000`) se abren **solo para lectura** cuando empiezan por
+`XTAF`; sin la firma siguen como cachés (SFCX según free60). No se eligen solas, `mount all` las deja fuera y ni `format` ni
+ninguna orden de escritura las tocan.
 
-Qué habría que hacer:
+El volumen se toma de **2 GiB**, que es lo que da el kernel a `Cache0` y `Cache1` según
+[BadStorage](https://github.com/Angelpro09xd/BadStorage/wiki/Kernel-Internals) (la región de `gamecache` llega a 2,2 GB, pero el
+resto no es de `Cache1`). `fatx` usa `0xA0E30000` para `gamecache`, así que con esa caché se prueba también esa medida y se toma
+la que tenga algo en su directorio raíz. La medida importa porque decide dónde empiezan los datos.
 
-1. Leer la firma `XTAF` y comprobar que la geometría y la FAT tienen sentido: Velocity-Next vio un disco modificado con la
-   firma y una FAT ilegible.
-2. Si la tiene, abrir el volumen solo para lectura (`ls`, `get`); si no, mostrar que no es FATX.
-3. No formatear ni escribir en ellas hasta probarlo con un disco real. `format --all` ya no las toca.
-
-Cómo mirarlo hoy, sin escribir nada: `freexplorer-rs info <disco> --find-volumes` lee todo el disco y lista cada firma.
-Un `XTAF` entre `0x80000` y `0x10C080000` cae en las cachés, aunque una firma sola no garantiza que haya un volumen.
-
-Por confirmar con un disco real: si el volumen empieza al principio de cada región o más adentro, y cuánto mide. El tamaño
-importa, porque decide dónde empiezan los datos.
+La FAT no se comprueba antes de abrir: [Velocity-Next](https://github.com/Mordaur/Velocity-Next/wiki/FATX) vio un disco
+modificado con la firma y una FAT ilegible, así que pasa `fsck` a una caché antes de fiarte de lo que muestra. Por confirmar con
+un disco real: que los volúmenes empiezan al principio de cada partición y cuánto miden. BadStorage anota además que una
+`Cache1` con la firma no le llegó a montar, sin que sepamos por qué.
 
 ### El original: lo que tiene y lo que no
 
@@ -455,20 +447,21 @@ Lo que dice o hace cada fuente, por orden de prioridad. **Ninguna columna se com
 | Qué campo es cuál | `0x34` creación, última escritura y último acceso, en ese orden | `0x34` creación, `0x38` última escritura, `0x3C` último acceso | ❔ (la beta 3 corrigió fechas desfasadas unas horas) | `0x34` creación, **`0x38` acceso, `0x3C` escritura** | como free60 |
 | Tamaño de clúster mínimo | ❔ | la consola rechaza el volumen si el clúster mide menos de 4 KiB (de 4 KiB a 64 KiB) | al cargar acepta cualquier potencia de 2 de sectores por clúster (beta 20) | su `mkfs` elige clústeres de 512 B a 2 KiB en particiones pequeñas | al formatear, de 4 KiB a 64 KiB; al abrir, potencias de 2 de 512 B a 64 KiB |
 | Caché de sistema de una unidad de memoria | ❔ | SFCX | ❔ (detecta unidades sin esa partición) | la trata como FATX | SFCX salvo que lleve la firma `XTAF` (sin probar con una unidad real) |
-| FAT de 16 o de 32 bits | 4 bytes si `clusterCount + 1 >= 0xFFF0` y **siempre en la partición de datos de una USB** | 16 bits si `L/spc + 1 < 0xFFF0` | ❔ | 16 bits si `L/spc < 0xFFF0` (sin el `+1`) | como free60 |
+| FAT de 16 o de 32 bits | 4 bytes si `clusterCount + 1 >= 0xFFF0` y **siempre en la partición de datos de una USB** | 16 bits si `L/spc + 1 < 0xFFF0` | ❔ | 16 bits si `L/spc < 0xFFF0` (sin el `+1`) | como free60; en la `content` de una USB, 32 bits salvo que la tabla muestre 16 † |
 | Tamaño de la FAT y dónde empiezan los datos | la FAT empieza en `partición + 0x1000` | `round_up(max_clusters × entrada, 0x1000)` | ❔ | da el mismo resultado | como free60 |
 | Caracteres permitidos en un nombre | todo lo imprimible salvo trece (mira abajo) | letras, dígitos y `$ . _` y espacio observados en discos reales | ❔ | letras, dígitos, espacio, `!#$%&'()-.@[]^_{}~` y el acento grave | el mismo conjunto que FATX; coincide en ASCII con el kernel de la 360 (mira abajo) |
 | Límites: 42 caracteres de nombre, 240 de ruta, 4096 entradas por carpeta, menos de 4 GiB por archivo | 42 de nombre y 4096 entradas | ✅ | admite carpetas de más de 4096 si el clúster lo permite; lo demás ❔ | solo el de 42 caracteres, que yo viera | ✅ los cuatro |
-| Sector de seguridad (`0x2000`): serie, firmware, modelo y sectores | serie, firmware, modelo, hash del logo de Microsoft y firma RSA | serie `0x0`, firmware `0x14`, modelo `0x1C`, sectores `0x58` | lee y gestiona el sector; no publica qué campos usa | no lo lee | lee los cuatro (`info`) |
+| Sector de seguridad (`0x2000`): serie, firmware, modelo y sectores | serie, firmware, modelo, hash del logo de Microsoft y firma RSA | serie `0x0`, firmware `0x14`, modelo `0x1C`, hash `0x44`, sectores `0x58`, firma `0x5C`, logo `0x200` | lee y gestiona el sector; no publica qué campos usa | no lo lee | lee además hash, firma y logo (`info`) † |
 | Cabecera de `Data0000` en una USB (ID `0x228`, certificado `0x23C`, tamaño `0x240`, velocidades `0x248`/`0x24A`) | ❔ | ✅ describe todos | 🟡 *Configuration Data Tools* (2.5): ID, índice de rendimiento y si la formateó una consola o la fábrica | ❔ no lo comprobé | tamaño, ID, certificado y velocidades (`info`) |
-| Cachés de un disco duro (`syscache`, `gamecache`) | SFCX de fábrica; un disco modificado puede tener `XTAF` con una FAT sin sentido | SFCX | las explora cuando están en FATX | ❔ | se dan por no FATX y no se abren (pendiente, sección 7) |
+| Cachés de un disco duro (`syscache`, `gamecache`) | SFCX de fábrica; un disco modificado puede tener `XTAF` con una FAT sin sentido | SFCX | las explora cuando están en FATX | ❔ | las abre en solo lectura cuando tienen `XTAF` (sin probar con un disco real) |
 | Desplazamientos en una USB y cabecera de un disco de kit | ❔ | los documenta | ❔ | de ahí se tomaron los de esta versión | coinciden con free60 |
 
 Qué sacar de esto:
 
 1. **Fechas:** Velocity-Next (con el kernel) y free60 coinciden en las unidades de 2 segundos y en el orden creación,
    escritura y acceso. FATX hace otra cosa en los dos puntos; no hay que copiarlo.
-2. **Ancho de la FAT en USB:** es la única regla de esta tabla que cambia dónde empiezan los datos (sección 1).
+2. **Ancho de la FAT en USB:** es la única regla de esta tabla que cambia dónde empiezan los datos; falta verla en una
+   memoria real (sección 1).
 3. **Tamaño de clúster:** esta versión ya evita los clústeres que la consola rechaza; no copiar la elección de `mkfs.fatx`
    en particiones pequeñas.
 4. **Unidades de memoria:** su caché de sistema ya se trata como SFCX, salvo que lleve la firma `XTAF`. `format --all` usa
@@ -572,6 +565,7 @@ con las que se escribió el código están en la sección «Fuentes» del [READM
 
 ### De apoyo y para integraciones
 
+- [BadStorage, interioridades del kernel](https://github.com/Angelpro09xd/BadStorage/wiki/Kernel-Internals): tamaño de los volúmenes de caché.
 - [aerosoul94, lectura y recuperación de FATX](https://aerosoul94.github.io/blog/2020/02/25/fatx-reading-and-recovery.html) y
   [FATXTools](https://github.com/aerosoul94/FATXTools): caracteres válidos.
 - [xiso-cartographer](https://github.com/jmherren726/xiso-cartographer/pull/24): nombres en la Xbox original.

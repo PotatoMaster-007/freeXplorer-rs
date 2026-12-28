@@ -13,7 +13,7 @@ use fuser::{
     LockOwner, OpenAccMode, OpenFlags, RenameFlags, ReplyAttr, ReplyCreate, ReplyData, ReplyDirectory, ReplyEmpty,
     ReplyEntry, ReplyOpen, ReplyStatfs, ReplyWrite, Request, TimeOrNow, WriteFlags,
 };
-use fx_core::fatx::{Attributes, DeletedEntry, FatxVolume, NodeId, NodeInfo, name, time};
+use fx_core::fatx::{Attributes, DeletedEntry, FatxVolume, FindOptions, NodeId, NodeInfo, name, time};
 use fx_core::{Error, ErrorKind};
 
 use crate::deleted::{DeletedView, FIRST_DELETED_INO};
@@ -36,8 +36,8 @@ pub struct FatxFuse {
 }
 
 /// Looks for what was deleted, numbering the real folders the way the mount does.
-pub fn deleted_view(volume: &mut FatxVolume) -> fx_core::Result<DeletedView> {
-    DeletedView::build(volume, |id| ino_of(id).0)
+pub fn deleted_view(volume: &mut FatxVolume, how: FindOptions) -> fx_core::Result<DeletedView> {
+    DeletedView::build(volume, how, |id| ino_of(id).0)
 }
 
 /// The permission bits shown for a folder or a file. FATX has none of its own, so these are only

@@ -317,6 +317,32 @@ impl FatxVolume {
         Ok(())
     }
 
+    /// The entries in the first cluster of a folder, without asking the FAT where it goes on.
+    /// None when that can't be read either.
+    pub(super) fn list_first_cluster(&mut self, directory: NodeId) -> Result<Option<Vec<NodeId>>> {
+        let first = self.nodes[directory.0].first_cluster;
+        if !(1..=self.geometry.cluster_count).contains(&first) {
+            return Ok(None);
+        }
+        let mut map = ClusterMap::new();
+        map.append(first);
+        self.nodes[directory.0].map = Some(map);
+        self.nodes[directory.0].children = None;
+        let first_new_node = self.nodes.len();
+        match self.load_listing_contents(directory) {
+            Ok(()) => Ok(Some(self.child_ids(directory)?)),
+            Err(err) => {
+                self.nodes.truncate(first_new_node);
+                // what is cached would look like the whole folder to whoever asks next
+                self.nodes[directory.0].map = None;
+                match err {
+                    Error::Fatx { .. } => Ok(None),
+                    other => Err(other),
+                }
+            }
+        }
+    }
+
     fn load_listing(&mut self, directory: NodeId) -> Result<()> {
         self.ensure_map(directory)?;
         let first_new_node = self.nodes.len();

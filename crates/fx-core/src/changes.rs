@@ -376,7 +376,7 @@ pub fn check_through(target: &Device, changes: &Path, identity: &DriveIdentity) 
     let view: Device = Arc::new(open(target.clone(), changes, identity)?);
     let scan = scanner::scan(view.as_ref())?;
     let mut usable = 0usize;
-    for partition in scan.partitions.iter().filter(|p| p.can_mount()) {
+    for partition in scan.partitions.iter().filter(|p| p.can_mount() && !p.read_only()) {
         usable += 1;
         let mut volume = scanner::open_partition(&view, partition, false)?;
         let report = volume.check(false, |_| {})?;
@@ -489,7 +489,7 @@ pub fn apply(
     })?;
     let mut errors = 0usize;
     let mut usable = 0usize;
-    for partition in scan.partitions.iter().filter(|p| p.can_mount()) {
+    for partition in scan.partitions.iter().filter(|p| p.can_mount() && !p.read_only()) {
         usable += 1;
         let mut volume = scanner::open_partition(target, partition, false).map_err(|err| {
             failed(format!(
@@ -583,7 +583,7 @@ impl BlockDevice for Restored {
 fn errors_on(device: &Device) -> Result<usize> {
     let scan = scanner::scan(device.as_ref())?;
     let mut errors = 0;
-    for partition in scan.partitions.iter().filter(|p| p.can_mount()) {
+    for partition in scan.partitions.iter().filter(|p| p.can_mount() && !p.read_only()) {
         let mut volume = scanner::open_partition(device, partition, false)?;
         errors += volume.check(false, |_| {})?.errors();
     }
@@ -672,7 +672,7 @@ pub fn undo(
         ));
     }
     let scan = scanner::scan(target.as_ref())?;
-    for partition in scan.partitions.iter().filter(|p| p.can_mount()) {
+    for partition in scan.partitions.iter().filter(|p| p.can_mount() && !p.read_only()) {
         let mut volume = scanner::open_partition(target, partition, false)?;
         let report = volume.check(false, |_| {})?;
         on_step(UndoStep::Checked {

@@ -69,6 +69,11 @@ can't be written to from the window.
 | **Recover...** | looks for deleted files on the selected partition. See below. Needs the partition unmounted | `recover` |
 | **Format...** | erases partitions. See below | `format` |
 
+## Console caches
+
+A hard drive's *System Cache* or *Game Cache* with a FATX volume in it shows as *Console cache, read-only*. It can be browsed,
+checked, copied from and mounted, always read-only; adding, renaming, deleting, labelling and repairing are refused.
+
 ## Repair
 
 *Repair...*, in the window with what *Check* found, does what `fsck --fix` does: it asks before each fix, saying where the problem

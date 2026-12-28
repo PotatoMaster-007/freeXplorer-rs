@@ -51,6 +51,42 @@ fn a_32_bit_fat_starts_with_the_media_entry_and_a_closed_root() {
 }
 
 #[test]
+fn a_usb_data_partition_has_32_bit_entries_unless_its_table_shows_16_bit_ones() {
+    // small enough that the size alone would say 16 bit entries
+    const LENGTH: u64 = 32 << 20;
+    let wide = Geometry::compute_wide(LENGTH, 0x20).unwrap();
+    assert_eq!(wide.fat_entry_size, 4);
+
+    // laid out as a console would: a 32 bit table with the media entry and a closed root
+    let device: Device = Arc::new(MemoryDevice::new(LENGTH));
+    device
+        .write_at(0, b"XTAF\x11\x22\x33\x44\x00\x00\x00\x20\x00\x00\x00\x01")
+        .unwrap();
+    device
+        .write_at(0x1000, &[0xFF, 0xFF, 0xFF, 0xF8, 0xFF, 0xFF, 0xFF, 0xFF])
+        .unwrap();
+    device
+        .write_at(wide.data_offset, &vec![0xFF; wide.cluster_size as usize])
+        .unwrap();
+
+    // both ways of opening it see 32 bit entries, the table says so
+    for opened in [
+        FatxVolume::open(device.clone(), true),
+        FatxVolume::open_usb_data(device.clone(), true),
+    ] {
+        let mut volume = opened.unwrap();
+        assert_eq!(volume.geometry().fat_entry_size, 4);
+        assert!(volume.check(false, |_| {}).unwrap().is_clean());
+    }
+
+    // one with a 16 bit table is still read as what it is
+    let device: Device = Arc::new(MemoryDevice::new(LENGTH));
+    format(&device, 0, device.len(), &FormatOptions::default(), |_| {}).unwrap();
+    let volume = FatxVolume::open_usb_data(device, false).unwrap();
+    assert_eq!(volume.geometry().fat_entry_size, 2);
+}
+
+#[test]
 fn a_16_bit_fat_uses_16_bit_entries() {
     let device: Device = Arc::new(MemoryDevice::new(32 << 20));
     format(&device, 0, device.len(), &FormatOptions::default(), |_| {}).unwrap();
@@ -2484,6 +2520,28 @@ mod repairs {
     }
 
     #[test]
+    fn a_chain_ended_with_a_mark_no_console_takes_is_damage_that_is_safe_to_fix() {
+        let (device, mut volume) = small();
+        let root = volume.root();
+        let (file, data) = file_in(&mut volume, root, "f.bin", 2 * CS, 71);
+        let first = first_of(&volume, file);
+        let last = *chain(&mut volume, first).last().unwrap();
+        volume.set_fat(last, 0xFFF8).unwrap();
+        volume.flush().unwrap();
+        let mut volume = reopen(&device, volume);
+
+        // the file can still be read
+        assert_same(&read_at_path(&mut volume, "f.bin"), &data, "f.bin");
+        assert_eq!(volume.check(false, |_| {}).unwrap().errors(), 1);
+
+        let done = volume.repair(safe, |_| {}).unwrap();
+        assert_eq!(done.fixed, 1);
+        assert!(done.after.is_clean(), "{}", messages(&done.after));
+        assert_eq!(volume.fat.get(last).unwrap(), 0xFFFF);
+        assert_same(&read_at_path(&mut volume, "f.bin"), &data, "f.bin");
+    }
+
+    #[test]
     fn a_chain_longer_than_the_size_is_left_alone_by_the_answers_that_are_safe() {
         let (_, mut volume, _) = longer_than_its_size();
         assert_eq!(volume.check(false, |_| {}).unwrap().warnings(), 1);
@@ -3440,6 +3498,7 @@ mod undeleting {
         let without = volume
             .find_deleted(FindOptions {
                 adopt_leaked_chains: false,
+                ..FindOptions::default()
             })
             .unwrap();
         let e = entry(&without, "\\gone.bin");
@@ -3450,6 +3509,70 @@ mod undeleting {
             "{:?}",
             e.clusters
         );
+    }
+
+    #[test]
+    fn by_date_the_file_changed_last_keeps_the_clusters_two_want() {
+        let (device, mut volume) = small();
+        let root = volume.root();
+        let (a, _) = put(&mut volume, root, "a.bin", 4 * CS, 8);
+        let (b, _) = put(&mut volume, root, "b.bin", 2 * CS, 9);
+        let a_chain = chain_of(&mut volume, a);
+        modified_on(&mut volume, a, date(2026, 1, 1));
+        modified_on(&mut volume, b, date(2026, 6, 1));
+        let b_entry = entry_at(&volume, b);
+        volume.delete(a).unwrap();
+        volume.delete(b).unwrap();
+        volume.flush().unwrap();
+        device.write_at(b_entry + 0x2C, &a_chain[2].to_be_bytes()).unwrap();
+
+        let mut volume = reopen(&device, volume);
+        let by_date = FindOptions {
+            newer_first: true,
+            ..FindOptions::default()
+        };
+        let found = volume.find_deleted(by_date).unwrap();
+        let newer = entry(&found, "\\b.bin");
+        assert_eq!(newer.chances, Recoverability::Intact, "{}", newer.why);
+        assert_eq!(newer.clusters, a_chain[2..4]);
+        let older = entry(&found, "\\a.bin");
+        assert_eq!(older.chances, Recoverability::Scattered, "{}", older.why);
+        assert_eq!(older.clusters[..2], a_chain[..2]);
+        assert!(older.clusters.iter().all(|c| !newer.clusters.contains(c)));
+
+        // without the dates neither is taken from the other
+        let found = volume.find_deleted(FindOptions::default()).unwrap();
+        for path in ["\\a.bin", "\\b.bin"] {
+            assert_eq!(entry(&found, path).chances, Recoverability::Contested);
+        }
+    }
+
+    #[test]
+    fn leaked_clusters_counted_as_free_are_taken_and_said_to_be() {
+        let (device, mut volume) = small();
+        let root = volume.root();
+        let (gone, data) = put(&mut volume, root, "gone.bin", 4 * CS, 8);
+        let chain = chain_of(&mut volume, gone);
+        volume.delete(gone).unwrap();
+        // the last two are marked used again, and nothing owns them
+        volume.set_fat(chain[2], chain[3]).unwrap();
+        let end = volume.geometry.end_of_chain();
+        volume.set_fat(chain[3], end).unwrap();
+        volume.flush().unwrap();
+
+        let mut volume = reopen(&device, volume);
+        let found = volume
+            .find_deleted(FindOptions {
+                leaked_are_free: true,
+                ..FindOptions::default()
+            })
+            .unwrap();
+        let e = entry(&found, "\\gone.bin");
+        assert_eq!(e.clusters, chain);
+        // not intact, whatever the run looks like: those clusters may be somebody's lost data
+        assert_eq!(e.chances, Recoverability::Scattered);
+        assert!(e.why.contains("belonged to nothing"), "{}", e.why);
+        assert_same(&contents(&volume, e), &data, "gone.bin");
     }
 
     #[test]

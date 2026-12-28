@@ -249,7 +249,12 @@ pub fn describe(kind: DriveKind) -> &'static str {
 /// The partition the user asked for, or the obvious one if they didn't say.
 pub fn pick(scan: &DriveScan, name: Option<&str>) -> Result<DetectedPartition, CliError> {
     let Some(name) = name else {
-        let mountable: Vec<&DetectedPartition> = scan.partitions.iter().filter(|p| p.can_mount()).collect();
+        // a console cache is only opened when it is asked for by name
+        let mountable: Vec<&DetectedPartition> = scan
+            .partitions
+            .iter()
+            .filter(|p| p.can_mount() && !p.read_only())
+            .collect();
         return match mountable.as_slice() {
             [only] => Ok((*only).clone()),
             [] => Err(CliError::Usage("there are no FATX partitions here to open".into())),

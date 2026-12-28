@@ -60,16 +60,19 @@ de cambios. `put`, `get` (incluido `--tolerate-read-errors`), `mkdir`, `mv`, `rm
 ### Particiones
 
 Un disco duro de consola tiene estas: `content` (juegos y partidas, la grande), `compat` (compatibilidad con Xbox 1), `sysext`
-y `sysext2`. `syscache` y `gamecache` también aparecen en la lista, pero en un disco duro no son FATX (son el formato de caché
-propio de la consola), así que no se pueden navegar. Una unidad de memoria muestra `syscache` y `content`, y un disco de kit de
+y `sysext2`. `syscache` y `gamecache` también aparecen en la lista. En un disco duro son las cachés de la consola y
+normalmente no son FATX; cuando una lleva la firma `XTAF` porque un juego la formateó, se puede **leer** (`ls`, `get`, `fsck`,
+`recover`, `mount`) y nunca se escribe. Hay que nombrarla: no se elige sola y `mount all` la deja fuera. Se toma que el volumen
+mide 2 GiB, lo que la consola da a cada caché; para una `gamecache` creada con `mkfs.fatx`, que es más larga, se prueba también
+esa medida. No se ha probado en un disco real. Una unidad de memoria muestra `syscache` y `content`, y un disco de kit de
 desarrollo `dashboard` y `content`. También valen los nombres cortos de `fatx`: `x2` (content), `x1` (compat), `se1`, `se2`,
 `sc`, `gc` y `xdv` (dashboard). Una imagen de una sola partición se llama `partition`. Los comandos que reciben una partición la
 reciben justo después del destino. Se puede omitir cuando el disco solo tiene una partición FATX que abrir, y si no el comando
 lista las que se pueden elegir.
 
 Una memoria USB preparada por una consola muestra `syscache`, `sysext`, `sysext2` y `content`, y ahí las cuatro son FATX.
-**No escribas en una memoria cuya `content` mida menos de 1 GiB** hasta que se confirme cómo es su FAT (mira la
-[comparativa](COMPARATIVA.md#1-cumple-esta-versión-los-estándares)).
+En la partición `content` de una memoria USB la FAT se toma con entradas de 4 bytes aunque mida menos de 1 GiB, salvo que
+la tabla muestre entradas de 2. Aún no se ha probado con una memoria real: haz una copia antes de escribir en una pequeña.
 
 ### Rutas
 
@@ -116,7 +119,9 @@ para un disco que no se reconoce (y es la forma de mirar una memoria USB que no 
 
 Además muestra, cuando el disco los tiene:
 
-- **Sector de seguridad** (disco duro de 360): modelo, firmware, número de serie y sectores que la consola puede usar.
+- **Sector de seguridad** (disco duro de 360): modelo, firmware, número de serie, sectores que la consola puede usar, el
+  logo de Microsoft (tamaño y si coincide con el hash que guarda el sector), ese hash y la firma RSA. La firma se lee pero
+  **no se comprueba**.
 - **Memoria USB:** quién la configuró (una consola Xbox 360 o Microsoft, según el tamaño del certificado), el ID del dispositivo y
   las velocidades de lectura y escritura en KB/s que se anotaron al configurarla. La firma no se verifica.
 
@@ -127,7 +132,7 @@ FATX, y se puede abrir, si de verdad lleva la firma `XTAF`.
 
 Lista una carpeta (la raíz por defecto). `-l` añade los atributos, el tamaño y la fecha de cada entrada.
 
-### `fsck <destino> [partición] [--fix [--auto | --yes | --no]]`
+### `fsck <destino> [partición] [--fix [--auto | --yes | --no] | --no-fat]`
 
 Comprueba si una partición tiene daños y dice lo que encontró. Sin `--fix` solo mira.
 
@@ -144,6 +149,7 @@ Con `--fix` pregunta cada reparación, una a una, y no cambia nada a lo que no s
 | la misma carpeta, con más de 4096 entradas, que son las que lee una consola | terminarla después de las 4096 primeras (`[y/N]`) |
 | una carpeta ilegible, cuando se han rechazado las ofertas anteriores | **sacar la carpeta** del árbol (`[y/N]`), mira más abajo |
 | clústeres que no son de nadie | mover cada cadena a `lost_found` como un archivo llamado `FILE000`, `FILE001`..., o liberarlos (`[y/N]`) |
+| en un volumen de 360, una cadena que acaba en algo distinto de `0xFFFF` o `0xFFFFFFFF` | escribir la marca correcta (no pierde nada) |
 
 Cada pregunta tiene una respuesta que no pierde nada, que es la que se ofrece (`[Y/n]`). Todo lo que podría perder algo es
 `[y/N]`: liberar clústeres, terminar una carpeta en 4096 entradas, sacar una carpeta.
@@ -162,12 +168,23 @@ Los clústeres que no son de nadie solo se miran cuando ya no quedan errores, po
 estar escondiendo los archivos que son sus dueños. El nombre `lost_found` no lleva el `+` que usa `fatx`, porque la consola
 no lo acepta en un nombre.
 
+**Marcas de fin de cadena.** La consola solo da por buenos `0xFFFF` y `0xFFFFFFFF`. Los demás valores desde `0xFFF8` se
+siguen leyendo como un final, así que el archivo se puede copiar, pero `fsck` los marca como error y, mientras estén, no se
+escribe en el volumen.
+
 **Carpetas escritas por otras herramientas.** FATXplorer admite más de 4096 entradas en una carpeta. Aquí una carpeta así
 no se puede leer, y `--yes` aceptaría terminarla en la entrada 4096: mira antes con `fsck` sin `--fix`.
 
 Una reparación cambia el volumen. Pruébala antes con `--diff ARCHIVO`, o haz una copia del disco.
 
-### `recover <destino> [partición] [--extract CARPETA] [--path TEXTO] [--only-intact] [--all] [--no-leaked-chains] [--restore [--uncertain] [--allow-pc-disk]]`
+**`--no-fat` (o `-f`): cuando lo dañado es la FAT.** Sirve para lo mismo que `fsck.fatx --nofat`: la comprobación no juzga la
+FAT, así que en vez de una queja por cada cadena rota ves lo que contienen las carpetas. Solo informa de lo que una entrada dice
+por sí misma (nombres que no se pueden leer, una carpeta o archivo sin clúster, un clúster fuera del volumen, un tamaño mayor
+que el volumen). Para listar una carpeta sigue haciendo falta su cadena; cuando no se puede seguir, solo se lee su primer
+clúster, así que pueden faltar entradas. Las cadenas, los tamaños frente a las cadenas y los clústeres compartidos o perdidos
+**no** se miran, así que un resultado limpio no significa que el volumen esté sano. No se puede combinar con `--fix`.
+
+### `recover <destino> [partición] [--extract CARPETA] [--path TEXTO] [--only-intact] [--all] [--by-date] [--leaked-as-free | --no-leaked-chains] [--restore [--uncertain] [--allow-pc-disk]]`
 
 Busca archivos y carpetas que se borraron y dice lo seguro que está de cada uno. **Solo `--restore` escribe en el disco.**
 
@@ -180,9 +197,9 @@ separado, y luego se comparan las suposiciones:
 - **scattered** (disperso): hubo que saltar clústeres en uso (o se incorporó una cadena de clústeres perdidos), así que pudo
   estar en trozos o estar parcialmente sobrescrito.
 - **contested** (disputado): la suposición de otro archivo borrado tiene algunos de los mismos clústeres, y nada dice cuál de
-  los dos es. A diferencia de `fatx`, un clúster que dos archivos borrados quieren no se le quita a uno para dárselo al otro,
-  porque eso puede quitárselo a un archivo que nunca se tocó: los dos se quedan con su suposición, y cada uno dice con qué
-  otro archivo compite y cuál es más nuevo.
+  los dos es. A diferencia de `fatx`, un clúster que dos archivos borrados quieren no se le quita a uno para dárselo al otro
+  salvo que lo pidas con `--by-date`, porque eso puede quitárselo a un archivo que nunca se tocó: los dos se quedan con su
+  suposición, y cada uno dice con qué otro archivo compite y cuál es más nuevo.
 - **lost** (perdido): su primer clúster vuelve a estar en uso o no hay suficientes clústeres libres.
 
 `--extract CARPETA` copia a este ordenador lo que se puede leer, con las carpetas en que estaba, y un `recovery-report.txt` que
@@ -191,6 +208,18 @@ dice lo que vale cada uno; un nombre que ya existe recibe otro. `--path TEXTO` s
 que no son de nadie. Un archivo cuya entrada se reutilizó para otro
 no deja nada que encontrar, y una suposición es solo una suposición: mira lo que sea disperso o disputado antes de fiarte. Un
 volumen donde una carpeta vuelve a otra de más arriba se recorre sin dar vueltas.
+
+Se puede elegir cómo se hacen las suposiciones. Son las opciones de `fatx`, y `mount --deleted` también las admite:
+
+| opción | efecto | en `fatx` |
+|---|---|---|
+| (nada) | las fechas no le quitan nada a nadie; se puede incorporar una cadena de clústeres perdidos; los demás perdidos se apartan | `--nodate` para las fechas |
+| `--by-date` | el archivo modificado más tarde se queda con los clústeres que quieren dos borrados, y el más antiguo busca más adelante (se pierde si era su primer clúster). Las carpetas conservan el suyo, y los archivos modificados en el mismo momento siguen disputados | lo que hace por defecto |
+| `--no-leaked-chains` | no se incorporan cadenas que no son de nadie | |
+| `--leaked-as-free` | los clústeres que no son de nadie cuentan como libres, así que se puede suponer que eran de un borrado; lo que tome uno es como mucho **scattered** | `--nolost` |
+
+`fatx --nofat` se salta el ofrecimiento de rescatar cadenas perdidas después de recuperar. `recover` nunca hace eso: quien las
+mueve a `lost_found` es `fsck --fix`.
 
 `--restore` devuelve cada archivo a su sitio, dentro del volumen. Solo escribe las entradas de la FAT de clústeres que no son
 de nadie y la entrada de carpeta; los datos no se tocan, así que no puede dañar un archivo que esté ahí. Sí puede devolverte
@@ -250,7 +279,7 @@ lo que borraría antes de borrar nada, y se niega (sin borrar nada) si una carpe
 
 ## Formatear
 
-### `format <destino> (--all | --partitions a,b | --whole) [--label NOMBRE] [--cluster-size 16K] [--content-size 100G] [--dry-run] [--yes] [--confirm "disk 3"]`
+### `format <destino> (--all | --partitions a,b | --whole) [--label NOMBRE] [--cluster-size 16K] [--content-size 100G] [--dry-run] [--yes | --no] [--confirm "disk 3"]`
 
 **Borra.** Organiza un disco como el de una consola y crea los sistemas de archivos.
 
@@ -268,6 +297,8 @@ lo que borraría antes de borrar nada, y se niega (sin borrar nada) si una carpe
   consola.
 - Lista lo que se va a borrar y pide confirmación: un disco necesita que escribas su nombre (`disk 3`) o `--confirm "disk 3"`,
   y una imagen necesita que escribas `yes` o `--yes`. Sin ninguna de las dos cosas, no se cambia nada.
+- `--no` (o `-n`) responde de antemano que no a esa pregunta: se muestra el plan, no se pregunta ni se escribe nada, y el
+  código de salida es el de una negativa (1). No se puede usar con `--yes` ni `--confirm`.
 
 No sirve para memorias USB (formatéalas con la consola), unidades de memoria ni discos de kit de desarrollo.
 
@@ -380,7 +411,7 @@ Borra un archivo de cambios, después de preguntar. Solo borra archivos que sean
 
 ## Montar
 
-### `mount <destino> [partición|all] [--rw] [--letter X: | --folder RUTA] [--hold SEGUNDOS] [--uid N] [--gid N] [--mask 022] [-o OPCIONES] [--deleted] [--background [--log ARCHIVO]]`
+### `mount <destino> [partición|all] [--rw] [--letter X: | --folder RUTA] [--hold SEGUNDOS] [--uid N] [--gid N] [--mask 022] [-o OPCIONES] [--deleted [--by-date] [--leaked-as-free | --no-leaked-chains]] [--background [--log ARCHIVO]]`
 
 Muestra una partición como una unidad (Windows) o una carpeta (Linux, macOS) en tu explorador de archivos. Necesita WinFsp en
 Windows, FUSE 3 en Linux y macFUSE en macOS. De solo lectura salvo con `--rw`.
@@ -399,6 +430,9 @@ Windows, FUSE 3 en Linux y macFUSE en macOS. De solo lectura salvo con `--rw`.
 | `--log ARCHIVO` | con `--background`, guarda en `ARCHIVO` lo que imprime la copia en segundo plano |
 
 `--daemon` es un alias de `--background`.
+
+Con `--deleted`, las opciones `--by-date`, `--leaked-as-free` y `--no-leaked-chains` eligen cómo se suponen los borrados, igual
+que en `recover`.
 
 Con `--deleted` los borrados se buscan una vez, al montar. Aparecen los que todavía se pueden leer; si su nombre lo usa otro
 archivo de la carpeta, llevan ` (deleted)` antes de la extensión. Que aparezca no garantiza que el contenido esté entero:
@@ -435,8 +469,8 @@ desplazamientos en bytes. Los errores del programa siguen yendo a la salida de e
 | comando | campos |
 |---|---|
 | `list --json` | `elevated`, `scanned`, `disks[]`: `target`, `path`, `model`, `bus`, `removable`, `size_bytes`, `sector_size`, `physical_sector_size`, `system_disk`, `mounted_file_systems`, `kind`, `error` |
-| `info <destino> --json` | `target`, `sector_size`, `physical_sector_size`, `kind`, `visible_bytes`, `security_sector`, `security` (`model`, `firmware`, `serial`, `sectors`, `claimed_bytes`), `usb` (`configured_by`, `certificate_size`, `device_id`, `data_bytes`, `read_speed_kb_s`, `write_speed_kb_s`), `volumes_found` (con `--find-volumes`), `partitions[]`: `id`, `name`, `offset`, `size_bytes`, `state`, `format`, `cluster_bytes`, `fat_bits`, `label`, `used_bytes` y `total_bytes` (con `--usage`), `error` |
-| `fsck <destino> --json` | `partition`, `result`, `errors`, `warnings`, `directories`, `files`, `file_bytes`, `used_clusters`, `issues[]`: `severity`, `message`; y `repair` |
+| `info <destino> --json` | `target`, `sector_size`, `physical_sector_size`, `kind`, `visible_bytes`, `security_sector`, `security` (`model`, `firmware`, `serial`, `sectors`, `claimed_bytes`, `logo_hash`, `logo` (`bytes`, `png`, `matches_hash`) o `null`, `signature`), `usb` (`configured_by`, `certificate_size`, `device_id`, `data_bytes`, `read_speed_kb_s`, `write_speed_kb_s`), `volumes_found` (con `--find-volumes`), `partitions[]`: `id`, `name`, `offset`, `size_bytes`, `state`, `format`, `cluster_bytes`, `fat_bits`, `label`, `used_bytes` y `total_bytes` (con `--usage`), `error`, `read_only` |
+| `fsck <destino> --json` | `partition`, `result`, `errors`, `warnings`, `directories`, `files`, `file_bytes`, `used_clusters`, `fat_checked`, `issues[]`: `severity`, `message`; y `repair` |
 | `diff list <destino> --diff ARCHIVO --json` | `changes_file`, `partition`, `made_for`, `connected_differently`, `applied_blocks`, `total_blocks`, `changes[]`: `change`, `path`, `folder`, `size_bytes`; `changed_blocks`, `changed_bytes` |
 
 - `kind` es `hard_drive`, `partition_image`, `memory_unit`, `devkit`, `usb_drive` o `unknown`; en `list` es `null` si no se

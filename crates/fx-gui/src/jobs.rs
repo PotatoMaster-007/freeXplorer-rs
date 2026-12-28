@@ -1137,7 +1137,7 @@ pub fn check(r: &Reporter, source: SourceRow, part: DetectedPartition, changes: 
         if let Some(path) = &changes {
             text = format!("This includes the changes kept in {}.\n\n{text}", path.display());
         }
-        Ok((text, report.errors() + report.warnings() > 0))
+        Ok((text, !part.read_only() && report.errors() + report.warnings() > 0))
     })();
     match result {
         Ok((text, repairable)) => {

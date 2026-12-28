@@ -48,12 +48,21 @@ pub struct FindOptions {
     /// Let a file take in a chain of clusters that belong to nothing, if it begins where the file
     /// is looking and fits in what it still needs.
     pub adopt_leaked_chains: bool,
+    /// Count the clusters that belong to nothing as free, which is `fatx --nolost`: what they
+    /// hold isn't kept apart for anyone and a deleted file can be guessed to have had them.
+    pub leaked_are_free: bool,
+    /// When two deleted files want the same clusters, the one changed last gets them and the
+    /// other looks further on, which `fatx` does unless given `--nodate`. Off, both keep their
+    /// guess and are called contested.
+    pub newer_first: bool,
 }
 
 impl Default for FindOptions {
     fn default() -> Self {
         FindOptions {
             adopt_leaked_chains: true,
+            leaked_are_free: false,
+            newer_first: false,
         }
     }
 }
@@ -157,6 +166,8 @@ struct Solo {
     clusters: Vec<u32>,
     skipped: u64,
     adopted: bool,
+    /// Some of them are marked used and belong to nothing, and were counted as free.
+    took_leaked: bool,
     /// Why there is nothing to read, if there isn't.
     lost: Option<&'static str>,
 }
@@ -212,7 +223,7 @@ impl FatxVolume {
             );
         }
         let (leaked, _) = self.orphan_bitmap(&analysis.owned)?;
-        let chains = if options.adopt_leaked_chains {
+        let chains = if options.adopt_leaked_chains && !options.leaked_are_free {
             self.lost_chains(&leaked)?
         } else {
             HashMap::new()
@@ -222,6 +233,11 @@ impl FatxVolume {
         for c in 1..=count {
             if self.fat.get(c)? != 0 {
                 put(&mut used, c);
+            }
+        }
+        if options.leaked_are_free {
+            for (word, leak) in used.iter_mut().zip(&leaked) {
+                *word &= !leak;
             }
         }
 
@@ -332,8 +348,18 @@ impl FatxVolume {
             ));
         }
 
-        // each one on its own, and then the guesses side by side
-        let solos: Vec<Solo> = candidates.iter().map(|c| self.guess_alone(c, &used, &chains)).collect();
+        // each one on its own (or in the order of their dates), and then the guesses side by side
+        let mut solos: Vec<Solo> = if options.newer_first {
+            notes.push("where two deleted files wanted the same clusters, their dates decided".into());
+            self.guess_newest_first(&candidates, &used, chains)
+        } else {
+            candidates.iter().map(|c| self.guess_alone(c, &used, &chains)).collect()
+        };
+        if options.leaked_are_free {
+            for solo in &mut solos {
+                solo.took_leaked = solo.clusters.iter().any(|&c| has(&leaked, c));
+            }
+        }
         let mut wanted_by: HashMap<u32, Vec<usize>> = HashMap::new();
         for (i, solo) in solos.iter().enumerate() {
             for &c in &solo.clusters {
@@ -343,7 +369,7 @@ impl FatxVolume {
         let guesses: Vec<Guess> = solos
             .into_iter()
             .enumerate()
-            .map(|(i, solo)| label(i, solo, &candidates, &wanted_by))
+            .map(|(i, solo)| label(i, solo, &candidates, &wanted_by, options.newer_first))
             .collect();
 
         // What was in a folder that is lost can't be believed
@@ -509,6 +535,7 @@ impl FatxVolume {
             clusters: Vec::new(),
             skipped: 0,
             adopted: false,
+            took_leaked: false,
             lost,
         };
 
@@ -561,13 +588,68 @@ impl FatxVolume {
             clusters: taken,
             skipped,
             adopted,
+            took_leaked: false,
             lost: None,
         }
+    }
+
+    /// `guess_alone` for all of them, the ones changed last first: what one takes, those changed
+    /// before it can't have. Those of the same moment don't get in each other's way, and folders
+    /// keep their cluster whatever their date, as in `fatx`.
+    fn guess_newest_first(
+        &self,
+        candidates: &[Candidate],
+        used: &[u64],
+        mut chains: HashMap<u32, Vec<u32>>,
+    ) -> Vec<Solo> {
+        fn claim(solo: &Solo, taken: &mut [u64], chains: &mut HashMap<u32, Vec<u32>>) {
+            for &c in &solo.clusters {
+                put(taken, c);
+                chains.remove(&c);
+            }
+        }
+        let mut taken = used.to_vec();
+        let mut solos: Vec<Option<Solo>> = candidates.iter().map(|_| None).collect();
+        for (i, folder) in candidates.iter().enumerate().filter(|(_, c)| c.is_folder) {
+            solos[i] = Some(self.guess_alone(folder, used, &chains));
+        }
+        for solo in solos.iter().flatten() {
+            claim(solo, &mut taken, &mut chains);
+        }
+
+        let mut files: Vec<usize> = (0..candidates.len()).filter(|&i| !candidates[i].is_folder).collect();
+        files.sort_by(|&a, &b| candidates[b].modified.cmp(&candidates[a].modified));
+        for same_moment in files.chunk_by(|&a, &b| candidates[a].modified == candidates[b].modified) {
+            for &i in same_moment {
+                let mut solo = self.guess_alone(&candidates[i], &taken, &chains);
+                let first = candidates[i].first_cluster;
+                if solo.lost.is_some()
+                    && (1..=self.geometry.cluster_count).contains(&first)
+                    && has(&taken, first)
+                    && !has(used, first)
+                {
+                    solo.lost = Some("its first cluster goes to something changed after it");
+                }
+                solos[i] = Some(solo);
+            }
+            for &i in same_moment {
+                if let Some(solo) = &solos[i] {
+                    claim(solo, &mut taken, &mut chains);
+                }
+            }
+        }
+        solos.into_iter().flatten().collect()
     }
 }
 
 /// How far to trust one guess, once it is known what the others want.
-fn label(index: usize, solo: Solo, candidates: &[Candidate], wanted_by: &HashMap<u32, Vec<usize>>) -> Guess {
+fn label(
+    index: usize,
+    solo: Solo,
+    candidates: &[Candidate],
+    wanted_by: &HashMap<u32, Vec<usize>>,
+    by_date: bool,
+) -> Guess {
     if let Some(reason) = solo.lost {
         return Guess {
             chances: Recoverability::Lost,
@@ -621,15 +703,18 @@ fn label(index: usize, solo: Solo, candidates: &[Candidate], wanted_by: &HashMap
                 who.join(", ")
             ),
         )
-    } else if solo.skipped > 0 || solo.adopted || !one_after_another {
+    } else if solo.skipped > 0 || solo.adopted || solo.took_leaked || !one_after_another {
         let why = if solo.skipped > 0 {
             format!(
-                "{} cluster{} in use had to be skipped, so it was in pieces or is partly written over",
+                "{} cluster{} in use{} had to be skipped, so it was in pieces or is partly written over",
                 solo.skipped,
-                plural(solo.skipped)
+                plural(solo.skipped),
+                if by_date { ", or given to something newer," } else { "" }
             )
-        } else {
+        } else if solo.adopted || !one_after_another {
             "its clusters aren't one after the other".to_string()
+        } else {
+            "it may hold what somebody else lost".to_string()
         };
         (Recoverability::Scattered, why)
     } else {
@@ -645,6 +730,9 @@ fn label(index: usize, solo: Solo, candidates: &[Candidate], wanted_by: &HashMap
         }
     } else if chances == Recoverability::Scattered && solo.adopted {
         why.push_str(", and a chain of leaked clusters was taken in");
+    }
+    if solo.took_leaked {
+        why.push_str(", and it takes clusters that were marked used and belonged to nothing");
     }
     Guess {
         chances,

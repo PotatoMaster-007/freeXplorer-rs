@@ -89,8 +89,10 @@ fn toolbar(app: &mut App, ui: &mut egui::Ui) {
     let can_unmount = !busy && part.is_some_and(|p| p.is_mounted());
     let can_open = part.is_some_and(|p| p.is_mounted());
     let can_check = !busy && part.is_some_and(|p| p.can_mount());
-    let can_label = !busy && part.is_some_and(|p| p.can_mount() && !p.is_mounted());
-    let can_changes = !busy && part.is_some_and(|p| p.can_mount()) && app.mount_choices.changes_path().is_some();
+    // nothing is ever written to a console cache
+    let can_write = part.is_some_and(|p| p.can_mount() && !p.detected.read_only());
+    let can_label = !busy && can_write && part.is_some_and(|p| !p.is_mounted());
+    let can_changes = !busy && can_write && app.mount_choices.changes_path().is_some();
     // a USB drive's files aren't laid out like a hard drive, which is what formatting would do
     let can_format = !busy
         && app

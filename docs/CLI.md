@@ -58,15 +58,18 @@ tested through the command line itself against a simulated drive that only takes
 ### Partitions
 
 A console hard drive has these: `content` (games and saves, the big one), `compat` (Xbox 1 compatibility), `sysext`
-and `sysext2`. `syscache` and `gamecache` are listed as well, but on a hard drive they aren't FATX (they are the
-console's own cache format), so they can't be browsed. A memory unit shows `syscache` and `content`, a devkit drive
+and `sysext2`. `syscache` and `gamecache` are listed as well. On a hard drive they are the console's caches, normally not
+FATX; when one has the `XTAF` signature because a title formatted it, it can be **read** (`ls`, `get`, `fsck`, `recover`,
+`mount`) and never written. It has to be named: it is never picked on its own and `mount all` leaves it out. The volume is
+taken to be 2 GiB, what the console gives each cache; for a game cache made by `mkfs.fatx`, which is longer, that length is
+tried as well. This hasn't been tried on a real drive. A memory unit shows `syscache` and `content`, a devkit drive
 `dashboard` and `content`. The short names of `fatx` work too: `x2` (content), `x1` (compat), `se1`, `se2`, `sc`, `gc` and
 `xdv` (dashboard). A single-partition image is called `partition`. Commands that take a partition take it right after the target. It can be left out when the
 drive has only one FATX partition to open, and otherwise the command lists the ones to choose from.
 
 A USB stick a console set up shows `syscache`, `sysext`, `sysext2` and `content`, and there all four are FATX.
-**Don't write to a stick whose `content` is under 1 GiB** until its FAT layout has been confirmed (see the
-[comparison](COMPARISON.md#1-does-this-version-meet-the-standards)).
+On the `content` partition of a USB stick the FAT is taken to have 4-byte entries even under 1 GiB, unless the table shows
+2-byte ones. This hasn't been tried with a real stick yet: back a small one up before writing to it.
 
 ### Paths
 
@@ -115,7 +118,9 @@ volume is, for a drive that isn't recognised (and the way to look at a USB stick
 
 It also shows, when the drive has them:
 
-- **Security sector** (360 hard drive): model, firmware, serial number and the sectors the console may use.
+- **Security sector** (360 hard drive): model, firmware, serial number, the sectors the console may use, the Microsoft
+  logo (its size and whether it has the hash the sector keeps), that hash and the RSA signature. The signature is read but
+  **not checked**.
 - **USB drive:** who set it up (an Xbox 360 console or Microsoft, by the size of the certificate), the device ID and the read and
   write speeds in KB/s written down when it was set up. The signature isn't verified.
 
@@ -126,7 +131,7 @@ can be opened, when it really has the `XTAF` signature.
 
 Lists a folder (the root by default). `-l` adds the attributes, size and date of each entry.
 
-### `fsck <target> [partition] [--fix [--auto | --yes | --no]]`
+### `fsck <target> [partition] [--fix [--auto | --yes | --no] | --no-fat]`
 
 Checks a partition for damage and says what it found. Without `--fix` it only looks.
 
@@ -143,6 +148,7 @@ With `--fix` it asks about every repair, one at a time, and changes nothing that
 | the same folder, with more than 4096 entries, which is as many as a console reads | end it after the first 4096 (`[y/N]`) |
 | an unreadable folder, when the offers above are turned down | **take the folder out** of the tree (`[y/N]`), see below |
 | clusters that belong to nothing | move each chain into `lost_found` as a file called `FILE000`, `FILE001`..., or release them (`[y/N]`) |
+| on a 360 volume, a chain that ends in something other than `0xFFFF` or `0xFFFFFFFF` | write the proper mark (loses nothing) |
 
 Each question has an answer that loses nothing, which is the one offered (`[Y/n]`). Anything that could lose
 something is `[y/N]`: releasing clusters, ending a folder at 4096 entries, taking a folder out.
@@ -161,12 +167,23 @@ Leaked clusters are only looked at once no errors are left, because a folder tha
 files that own them. The `lost_found` name has no `+` like the one `fatx` uses, because the console doesn't take it
 in a name.
 
+**End of chain marks.** The console only takes `0xFFFF` and `0xFFFFFFFF`. The other values from `0xFFF8` are still read as
+an end, so the file can be copied out, but `fsck` reports them as errors and, while they are there, the volume isn't written
+to.
+
 **Folders written by other tools.** FATXplorer allows more than 4096 entries in a folder. Here such a folder can't be
 read, and `--yes` would agree to end it at entry 4096: look first with `fsck` without `--fix`.
 
 A repair changes the volume. Try it with `--diff FILE` first, or back the drive up.
 
-### `recover <target> [partition] [--extract FOLDER] [--path TEXT] [--only-intact] [--all] [--no-leaked-chains] [--restore [--uncertain] [--allow-pc-disk]]`
+**`--no-fat` (or `-f`): when the FAT is what is damaged.** It does what `fsck.fatx --nofat` is for: the check doesn't judge the
+FAT, so instead of one complaint for every broken chain you see what the folders hold. It only reports what an entry says by
+itself (names that can't be read, a folder or file with no cluster, a cluster outside the volume, a size bigger than the
+volume). Listing a folder still needs its chain; when that can't be followed, only its first cluster is read, so some of its
+entries may be missing. Chains, sizes against chains, shared and leaked clusters **aren't** looked at, so a clean result
+doesn't mean a healthy volume. It can't be combined with `--fix`.
+
+### `recover <target> [partition] [--extract FOLDER] [--path TEXT] [--only-intact] [--all] [--by-date] [--leaked-as-free | --no-leaked-chains] [--restore [--uncertain] [--allow-pc-disk]]`
 
 Looks for files and folders that were deleted and says how sure it is of each. **Only `--restore` writes to the drive.**
 
@@ -179,9 +196,9 @@ guessed on its own, and then the guesses are compared:
 - **scattered**: clusters in use had to be skipped (or a chain of leaked clusters was taken in), so it may have
   been in pieces or be partly written over.
 - **contested**: another deleted file's guess has some of the same clusters, and nothing says which of the two it is.
-  Unlike `fatx`, a cluster two deleted files want isn't taken from one to give to the other, because that can take it
-  from a file that was never touched: both keep their guess, and each says which other file it is up against and which
-  is newer.
+  Unlike `fatx`, a cluster two deleted files want isn't taken from one to give to the other unless you ask with
+  `--by-date`, because that can take it from a file that was never touched: both keep their guess, and each says which
+  other file it is up against and which is newer.
 - **lost**: its first cluster is in use again or there aren't enough free clusters.
 
 `--extract FOLDER` copies what can be read to this computer, with the folders it was in, and a
@@ -190,6 +207,18 @@ what has the text in its path, `--only-intact` leaves out the rest, `--all` list
 `--no-leaked-chains` doesn't take in chains of clusters that belong to nothing. A file whose entry was used again for another file leaves nothing to find, and a guess is only a
 guess: look at what is scattered or contested before relying on it. A volume where a folder leads back to one
 above it is looked through without going round it.
+
+How the guesses are made can be chosen. These are the choices `fatx` has, and `mount --deleted` takes them too:
+
+| option | effect | in `fatx` |
+|---|---|---|
+| (nothing) | dates take nothing from anybody; a chain of leaked clusters can be taken in; other leaked clusters are kept apart | `--nodate` for the dates |
+| `--by-date` | the file changed last gets the clusters two deleted files want, and the older one looks further on (it is lost if that was its first cluster). Folders keep theirs, and files changed at the same moment stay contested | the default |
+| `--no-leaked-chains` | chains that belong to nothing aren't taken in | |
+| `--leaked-as-free` | clusters that belong to nothing count as free, so a deleted file can be guessed to have had them; what takes one is at best **scattered** | `--nolost` |
+
+`fatx --nofat` skips offering to rescue lost chains after recovering. `recover` never does that: it is `fsck --fix` that
+moves them to `lost_found`.
 
 `--restore` puts each file back where it was, on the volume. It only writes the FAT entries of clusters that nothing owns and
 the directory entry; data isn't touched, so it can't damage a file that is there. It can give a file back with the wrong
@@ -249,7 +278,7 @@ above it.
 
 ## Formatting
 
-### `format <target> (--all | --partitions a,b | --whole) [--label NAME] [--cluster-size 16K] [--content-size 100G] [--dry-run] [--yes] [--confirm "disk 3"]`
+### `format <target> (--all | --partitions a,b | --whole) [--label NAME] [--cluster-size 16K] [--content-size 100G] [--dry-run] [--yes | --no] [--confirm "disk 3"]`
 
 **Erases.** Lays a drive out like a console's and makes the file systems.
 
@@ -265,6 +294,8 @@ above it.
   `XTAF`) or `xbox1` (little-endian `FATX`, original Xbox style). Neither has been tried in a console.
 - It lists what will be erased and asks for confirmation: a disk needs its name typed (`disk 3`) or `--confirm
   "disk 3"`, and an image needs `yes` typed or `--yes`. Without either, nothing is changed.
+- `--no` (or `-n`) answers that question with no beforehand: the plan is shown, nothing is asked or written, and the exit
+  code is that of a refusal (1). It can't go with `--yes` or `--confirm`.
 
 Not for USB sticks (format those with the console), memory units or devkit drives.
 
@@ -378,7 +409,7 @@ Deletes a changes file, after asking. It only deletes files that are changes fil
 
 ## Mounting
 
-### `mount <target> [partition|all] [--rw] [--letter X: | --folder PATH] [--hold SECONDS] [--uid N] [--gid N] [--mask 022] [-o OPTIONS] [--deleted] [--background [--log FILE]]`
+### `mount <target> [partition|all] [--rw] [--letter X: | --folder PATH] [--hold SECONDS] [--uid N] [--gid N] [--mask 022] [-o OPTIONS] [--deleted [--by-date] [--leaked-as-free | --no-leaked-chains]] [--background [--log FILE]]`
 
 Shows a partition as a drive (Windows) or a folder (Linux, macOS) in your file manager. It needs WinFsp on Windows,
 FUSE 3 on Linux and macFUSE on macOS. Read-only unless `--rw`.
@@ -397,6 +428,9 @@ FUSE 3 on Linux and macFUSE on macOS. Read-only unless `--rw`.
 | `--log FILE` | with `--background`, keep what the background copy prints in `FILE` |
 
 `--daemon` is an alias of `--background`.
+
+With `--deleted`, `--by-date`, `--leaked-as-free` and `--no-leaked-chains` choose how the deleted files are guessed, as for
+`recover`.
 
 With `--deleted` the deleted entries are looked for once, when mounting. Those that can still be read show up; one whose name is
 used by something else in the folder has ` (deleted)` before the extension. Showing up doesn't guarantee the content is whole:
@@ -432,8 +466,8 @@ left, and still writes the document).
 | command | fields |
 |---|---|
 | `list --json` | `elevated`, `scanned`, `disks[]`: `target`, `path`, `model`, `bus`, `removable`, `size_bytes`, `sector_size`, `physical_sector_size`, `system_disk`, `mounted_file_systems`, `kind`, `error` |
-| `info <target> --json` | `target`, `sector_size`, `physical_sector_size`, `kind`, `visible_bytes`, `security_sector`, `security` (`model`, `firmware`, `serial`, `sectors`, `claimed_bytes`), `usb` (`configured_by`, `certificate_size`, `device_id`, `data_bytes`, `read_speed_kb_s`, `write_speed_kb_s`), `volumes_found` (with `--find-volumes`), `partitions[]`: `id`, `name`, `offset`, `size_bytes`, `state`, `format`, `cluster_bytes`, `fat_bits`, `label`, `used_bytes` and `total_bytes` (with `--usage`), `error` |
-| `fsck <target> --json` | `partition`, `result`, `errors`, `warnings`, `directories`, `files`, `file_bytes`, `used_clusters`, `issues[]`: `severity`, `message`; and `repair` |
+| `info <target> --json` | `target`, `sector_size`, `physical_sector_size`, `kind`, `visible_bytes`, `security_sector`, `security` (`model`, `firmware`, `serial`, `sectors`, `claimed_bytes`, `logo_hash`, `logo` (`bytes`, `png`, `matches_hash`) or `null`, `signature`), `usb` (`configured_by`, `certificate_size`, `device_id`, `data_bytes`, `read_speed_kb_s`, `write_speed_kb_s`), `volumes_found` (with `--find-volumes`), `partitions[]`: `id`, `name`, `offset`, `size_bytes`, `state`, `format`, `cluster_bytes`, `fat_bits`, `label`, `used_bytes` and `total_bytes` (with `--usage`), `error`, `read_only` |
+| `fsck <target> --json` | `partition`, `result`, `errors`, `warnings`, `directories`, `files`, `file_bytes`, `used_clusters`, `fat_checked`, `issues[]`: `severity`, `message`; and `repair` |
 | `diff list <target> --diff FILE --json` | `changes_file`, `partition`, `made_for`, `connected_differently`, `applied_blocks`, `total_blocks`, `changes[]`: `change`, `path`, `folder`, `size_bytes`; `changed_blocks`, `changed_bytes` |
 
 - `kind` is `hard_drive`, `partition_image`, `memory_unit`, `devkit`, `usb_drive` or `unknown`; in `list` it is `null` when

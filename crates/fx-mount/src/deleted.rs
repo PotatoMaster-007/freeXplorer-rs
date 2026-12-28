@@ -49,8 +49,8 @@ fn free_name(name: &str, taken: &mut HashSet<String>) -> String {
 
 impl DeletedView {
     /// Looks for what was deleted. `ino_of` is how the mount numbers a real folder.
-    pub fn build(volume: &mut FatxVolume, ino_of: impl Fn(NodeId) -> u64) -> Result<DeletedView> {
-        let found = volume.find_deleted(FindOptions::default())?;
+    pub fn build(volume: &mut FatxVolume, how: FindOptions, ino_of: impl Fn(NodeId) -> u64) -> Result<DeletedView> {
+        let found = volume.find_deleted(how)?;
         let entries: Vec<DeletedEntry> = found
             .entries
             .into_iter()
@@ -190,7 +190,7 @@ mod tests {
         put(&mut volume, root, "A.BIN", b"new");
         volume.flush().unwrap();
 
-        let view = DeletedView::build(&mut volume, ino).unwrap();
+        let view = DeletedView::build(&mut volume, FindOptions::default(), ino).unwrap();
         assert_eq!(view.len(), 3);
         let root_ino = ino(volume.root());
         let (file, entry) = view.child(root_ino, "a (deleted).bin").expect("the old a.bin");

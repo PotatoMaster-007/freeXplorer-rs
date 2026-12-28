@@ -17,7 +17,8 @@ use crate::{CliError, Context, Outcome, say, say_err};
 const READY: &str = "@@mounted@@";
 
 // mount <target> [partition|all] [--rw] [--letter X: | --folder PATH] [--hold SECONDS]
-//     [--uid N] [--gid N] [--mask 022] [-o options] [--deleted] [--background [--log FILE]]
+//     [--uid N] [--gid N] [--mask 022] [-o options] [--background [--log FILE]]
+//     [--deleted [--by-date] [--leaked-as-free | --no-leaked-chains]]
 pub fn mount(args: &[String], ctx: &mut Context) -> Outcome {
     let a = Args::parse(
         args,
@@ -37,6 +38,9 @@ pub fn mount(args: &[String], ctx: &mut Context) -> Outcome {
         "background",
         "daemon",
         "deleted",
+        "by-date",
+        "leaked-as-free",
+        "no-leaked-chains",
         // only ever given by the program to itself, see spawn_background
         "background-child",
     ]))?;
@@ -71,6 +75,13 @@ pub fn mount(args: &[String], ctx: &mut Context) -> Outcome {
         ));
     }
     let write = a.has("rw") || asks_rw;
+    if let Some(how) = ["by-date", "leaked-as-free", "no-leaked-chains"]
+        .into_iter()
+        .find(|how| a.has(how) && !a.has("deleted"))
+    {
+        return Err(CliError::Usage(format!("--{how} only goes with --deleted")));
+    }
+    let find = super::recover::find_options(&a)?;
     if write && a.has("deleted") {
         return Err(CliError::Usage(
             "--deleted shows what was deleted on a read-only mount only, leave --rw out".into(),
@@ -101,6 +112,7 @@ pub fn mount(args: &[String], ctx: &mut Context) -> Outcome {
         mask: a.get("mask").map(parse_mask).transpose()?,
         fuse_options: listed.iter().map(|o| o.to_string()).collect(),
         show_deleted: a.has("deleted"),
+        find,
     };
 
     if !fx_mount::driver_installed() {
@@ -326,7 +338,13 @@ fn wait(ctx: &Context, mounted: &[Mounted], how: Wait) {
 }
 
 fn all_mountable(scan: &scanner::DriveScan) -> Result<Vec<DetectedPartition>, CliError> {
-    let found: Vec<DetectedPartition> = scan.partitions.iter().filter(|p| p.can_mount()).cloned().collect();
+    // "all" is the drive's partitions, a console cache is mounted when it is named
+    let found: Vec<DetectedPartition> = scan
+        .partitions
+        .iter()
+        .filter(|p| p.can_mount() && !p.read_only())
+        .cloned()
+        .collect();
     if found.is_empty() {
         return Err(CliError::Usage("there are no FATX partitions here to mount".into()));
     }

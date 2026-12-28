@@ -6,6 +6,9 @@ pub const SYSTEM_CACHE_OFFSET: u64 = 0x80000;
 pub const SYSTEM_CACHE_LENGTH: u64 = 0x8000_0000;
 pub const GAME_CACHE_OFFSET: u64 = 0x8008_0000;
 pub const GAME_CACHE_LENGTH: u64 = 0xA0E3_0000;
+/// What the console gives each of its two cache partitions, `Cache0` (the system cache) and
+/// `Cache1` (at the start of the game cache region), and so how long a volume in one of them is.
+pub const CACHE_VOLUME_LENGTH: u64 = 0x8000_0000;
 pub const SYSTEM_EXT_OFFSET: u64 = 0x1_0C08_0000;
 pub const SYSTEM_EXT_LENGTH: u64 = 0xCE3_0000;
 pub const SYSTEM_EXT2_OFFSET: u64 = 0x1_18EB_0000;

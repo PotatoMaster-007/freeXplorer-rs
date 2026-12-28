@@ -4,6 +4,40 @@
 
 This fork's next release candidate is **1.0.0-rc.3**. Tags already published must remain unchanged; this revision therefore uses a new candidate number. This copy includes source-code fixes and improvements. It does not certify the program for every physical drive: no Xbox 360 disk was tested as part of this review. The project reports that, on Linux with Rust 1.100, `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --workspace` all passed. Rust 1.95 is the declared minimum because egui 0.37 requires it.
 
+## Merge of December 28, 2026
+
+The rc3-extras version and the December 27 changes (FAT on USB, end of chain and security sector) had been made separately on
+the same base. They were merged without dropping features from either.
+
+- The FAT on USB, end of chain and security sector changes were built for the first time. They needed `cargo fmt` and fixes for
+  three Clippy warnings in the SHA-1 of `security.rs` (`as_chunks`), without changing what it computes.
+- With Rust 1.100.1 on Linux x86_64, `cargo fmt --all -- --check` (also in `fuzz/`),
+  `cargo clippy --locked --workspace --all-targets -- -D warnings` and `cargo test --locked --workspace` pass: 599 tests,
+  including the 6 new ones and the FUSE mounts.
+- The documentation and manual pages were merged, and a check of the caches was added to the physical-drive test plan.
+- **Not tested:** Windows, macOS, or any real Xbox 360 drive or stick.
+
+## Changes of December 27, 2026
+
+- **`fsck --no-fat` (`-f`):** checks the folders without judging the FAT; it can't go with `--fix`.
+- **`format --no` (`-n`):** shows the plan and writes nothing.
+- **Recovery:** `--by-date` and `--leaked-as-free` for `recover` and `mount --deleted`.
+- **Hard drive caches** with `XTAF`: opened read-only, as a 2 GiB volume (or the `mkfs.fatx` length for `gamecache`).
+
+Tested with images only. Where the cache volumes start and how long they are still needs confirming on a real drive.
+
+### FAT on USB, end of chain and security sector
+
+- **FAT on USB sticks:** the `content` partition is opened with 4-byte entries even when its size asks for 2, unless the
+  table starts like a 2-byte one (`Geometry::compute_wide`, `FatxVolume::open_usb_data`). An image of a single volume whose
+  table starts with `FFFFFFF8` is read that way too.
+- **End of chain:** on 360 volumes `fsck` reports a chain ending in anything but all ones as an error and `--fix` writes the
+  proper mark. Reading still works.
+- **Security sector:** `info` shows the logo (size and whether it has its hash), the hash and the RSA signature, which is not
+  checked. Its own SHA-1, so as to add no dependency.
+- **Texts:** removed two leftover lines of `help` about `diff list` and brought the Spanish manual page up to date.
+- **Tests:** 6 new ones (they pass since the December 28 merge).
+
 ## Changes of December 26, 2026
 
 - **Arch package** (`packaging/arch/PKGBUILD`, `freexplorer-rs-git`) and **AppImage** (`packaging/appimage/`, and a new job in
@@ -82,9 +116,9 @@ Only Markdown files changed; the code was neither touched nor built.
 | 13. Volume write ordering with barriers and 4096-byte blocks | pending |
 | 14. Integrated file browser | done: *Browse...*, with new folder, rename, move and tolerant copy; `fsck --fix` from *Check* |
 | 15. Possible [xdvdfs](https://github.com/antangelo/xdvdfs) integration for original Xbox and Xbox 360 game discs | to be studied; scope and ideas in the [comparison](docs/COMPARISON.md#possible-xdvdfs-integration) |
-| 16. Open the caches (`syscache`, `gamecache`) of a 360 hard drive read-only when they hold FATX | pending; details in the [comparison](docs/COMPARISON.md#cache-partitions-of-a-360-hard-drive) |
-| 17. 4-byte entries on a USB data partition | to be confirmed with a real stick and fixed; [comparison](docs/COMPARISON.md#1-does-this-version-meet-the-standards) |
-| 18. Ideas taken from Velocity-Next (chain endings, security sector, readable names, STFS and SVOD packages) | to be studied; [comparison](docs/COMPARISON.md#2-things-from-velocity-next-that-could-be-added) |
+| 16. Open the caches (`syscache`, `gamecache`) of a 360 hard drive read-only when they hold FATX | done on December 27; tried with images only; details in the [comparison](docs/COMPARISON.md#cache-partitions-of-a-360-hard-drive) |
+| 17. 4-byte entries on a USB data partition | in the code since December 27; builds and passes its tests; still to be tried with a real stick |
+| 18. Ideas taken from Velocity-Next (readable names, STFS and SVOD packages, profiles); end of chain and security sector are already in the code | to be studied; [comparison](docs/COMPARISON.md#2-things-from-velocity-next-that-could-be-added) |
 
 ## Fixes
 

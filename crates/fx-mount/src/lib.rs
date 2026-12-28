@@ -54,6 +54,8 @@ pub struct MountOptions {
     pub fuse_options: Vec<String>,
     /// Also show what was deleted, where it was, to copy it out. Only for a read-only mount.
     pub show_deleted: bool,
+    /// How what was deleted is guessed, for `show_deleted`.
+    pub find: fx_core::fatx::FindOptions,
 }
 
 /// What would happen if a partition was mounted on a folder, found out before trying.

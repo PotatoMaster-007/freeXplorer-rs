@@ -82,20 +82,28 @@ Do all of this with `new-image` or a backup copy, never with the only copy of yo
 7. `rescue`. `rescue test.img copy.img` on a healthy image must give a copy with the same SHA-256 and leave the map
    `copy.img.map`. Stop it with Ctrl+C on a large image and run the same command again: it must go on where it was.
 8. **FAT width on a USB stick (read-only).** Set up a stick of 1 GB or less from the console, copy a file onto it with the
-   console and run `list`, `info` and `ls <stick> content` here. Copy the `Xbox360` folder first. If the file is not there or
-   the folder looks damaged, the console uses 4-byte entries and the program doesn't.
+   console and run `list`, `info` and `ls <stick> content` here. Copy the `Xbox360` folder first. The file must show up and
+   `info` must say 32-bit FAT. If it says 16 and everything looks fine, the stick doesn't follow Velocity-Next's rule: note
+   it down.
 9. **Polkit helper with a real agent.** Without sudo, pick in the window a test drive your user can't read: it must ask for
    the password, open it read-only and not leave the window running as root. Cancel once.
 10. **Deleted files in a mount** (image or test drive). Delete a file and mount with `mount --deleted`: it must show up, with
     the same content, and the drive must not change.
 11. **Repair from the window** (disposable image): *Check* and *Repair...* must end like `fsck --fix`.
 12. **Real memory unit:** `info` must show the *System Cache* as not FATX unless it has `XTAF`. Do not format it.
+13. **End of chain (read-only).** Run `fsck` without `--fix` on a drive only the console has used. There must be no chain
+    ending messages; if there are many, the rule is wrong: don't use `--fix`.
+14. **Security sector logo (read-only).** `info` on an original drive must show a PNG logo that has the hash the sector keeps.
+    Note what comes out.
+15. **Hard drive caches (read-only).** `info` on a console drive: if *System Cache* or *Game Cache* shows as
+    *read-only (console cache)*, check that `ls` lists sensible names and note where the volume starts and how long it is.
+    Writing to it must be refused.
 
 ## Operations that must remain experimental
 
 Until they have been explicitly tested with disposable physical drives and the results verified in an Xbox 360, avoid:
 
-- **Writing to a USB stick whose data partition is under 1 GiB** (FAT width unconfirmed).
+- **Writing to a USB stick whose data partition is under 1 GiB**, until test 8 has passed.
 - Formatting partitions on an original drive.
 - Running `diff undo` on a physical drive, or relying on `rescue` with a failing drive as the only possible copy without
   first seeing how it behaves with your adapter.

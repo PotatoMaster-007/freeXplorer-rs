@@ -84,19 +84,27 @@ Todo esto se hace con `new-image` o con una copia de un respaldo, nunca con el �
    `copia.img.map`. Páralo con Ctrl+C en una imagen grande y repite el mismo comando: debe seguir donde estaba.
 8. **Ancho de la FAT en una USB (solo lectura).** Configura desde la consola una memoria de 1 GB o menos, copia en ella un
    archivo con la consola y ejecuta aquí `list`, `info` y `ls <memoria> content`. Haz antes una copia de la carpeta
-   `Xbox360`. Si el archivo no aparece o la carpeta se ve dañada, la consola usa entradas de 4 bytes y el programa no.
+   `Xbox360`. El archivo debe aparecer e `info` decir FAT de 32 bits. Si dice 16 y todo se ve bien, la memoria no sigue la
+   regla de Velocity-Next: anótalo.
 9. **Ayudante polkit con un agente real.** Sin sudo, elige en la ventana un disco de pruebas que tu usuario no pueda leer:
    debe pedir la contraseña, abrirlo en solo lectura y no dejar la ventana ejecutándose como root. Cancela una vez.
 10. **Borrados en el montaje** (imagen o disco de pruebas). Borra un archivo y monta con `mount --deleted`: debe aparecer, con
     el mismo contenido, y el disco no debe cambiar.
 11. **Reparar desde la ventana** (imagen descartable): *Check* y *Repair...* deben llegar al mismo resultado que `fsck --fix`.
 12. **Unidad de memoria real:** `info` debe mostrar la *System Cache* como no FATX salvo que lleve `XTAF`. No la formatees.
+13. **Fin de cadena (solo lectura).** Pasa `fsck` sin `--fix` a un disco que solo haya usado la consola. No debe haber avisos
+    de finales de cadena; si hay muchos, la regla está equivocada: no uses `--fix`.
+14. **Logo del sector de seguridad (solo lectura).** `info` en un disco original debe mostrar un logo PNG que coincide con
+    el hash que guarda el sector. Anota lo que salga.
+15. **Cachés de un disco duro (solo lectura).** `info` en un disco de consola: si *System Cache* o *Game Cache* aparecen
+    como *read-only (console cache)*, comprueba que `ls` muestra nombres con sentido y anota dónde empieza el volumen y
+    cuánto mide. Escribir en él debe rechazarse.
 
 ## Operaciones que deben seguir tratándose como experimentales
 
 Hasta probarlas expresamente con discos físicos de prueba y verificar los resultados en una Xbox 360, evita:
 
-- **Escribir en una memoria USB cuya partición de datos mida menos de 1 GiB** (ancho de la FAT sin confirmar).
+- **Escribir en una memoria USB cuya partición de datos mida menos de 1 GiB**, hasta pasar la prueba 8.
 - Formatear particiones de un disco original.
 - Ejecutar `fsck --fix --yes` en un disco escrito con otra herramienta: FATXplorer admite carpetas de más de 4096 entradas, y `--yes` aceptaría recortarlas. Pasa primero `fsck` sin `--fix`.
 - Restaurar una imagen sobre un disco físico.

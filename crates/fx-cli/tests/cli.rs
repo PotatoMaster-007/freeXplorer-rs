@@ -2230,7 +2230,14 @@ fn info_says_what_the_security_sector_says_about_the_drive() {
 
     let r = exec(&["info", s(&path)]);
     assert_eq!(r.code, 0, "{}", r.err);
-    for part in ["ST9250315AS", "0002BSM1", "5VP1ABCD", "12582912 (6 GB)"] {
+    for part in [
+        "ST9250315AS",
+        "0002BSM1",
+        "5VP1ABCD",
+        "12582912 (6 GB)",
+        "logo      none",
+        "signature none",
+    ] {
         assert!(r.out.contains(part), "{part}: {}", r.out);
     }
     let r = exec(&["info", s(&path), "--json"]);
@@ -2268,4 +2275,120 @@ fn info_says_who_set_a_usb_drive_up_and_how_fast_it_was() {
     let r = exec(&["info", s(&stick), "--json"]);
     assert!(r.out.contains("\"configured_by\": \"console\""), "{}", r.out);
     assert!(r.out.contains("\"read_speed_kb_s\": 14000"), "{}", r.out);
+}
+
+#[test]
+fn fsck_without_the_fat_still_shows_what_the_folders_hold() {
+    use std::io::{Seek, SeekFrom, Write};
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("damaged.img");
+    let note = dir.path().join("note.txt");
+    fs::write(&note, b"hello").unwrap();
+    assert_eq!(exec(&["new-image", s(&path), "--size", "64M", "--partition"]).code, 0);
+    assert_eq!(exec(&["mkdir", s(&path), "\\Saves"]).code, 0);
+    assert_eq!(exec(&["put", s(&path), s(&note), "\\Saves\\note.txt"]).code, 0);
+    // the whole start of the FAT is wiped, every chain with it
+    let mut file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+    file.seek(SeekFrom::Start(0x1000)).unwrap();
+    file.write_all(&[0u8; 0x1000]).unwrap();
+    drop(file);
+
+    let full = exec(&["fsck", s(&path)]);
+    assert_eq!(full.code, 1, "{}", full.out);
+
+    for flag in ["--no-fat", "-f"] {
+        let r = exec(&["fsck", s(&path), flag]);
+        assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+        assert!(r.out.contains("2 folders, 1 files"), "{}", r.out);
+        assert!(r.out.contains("only its first cluster was read"), "{}", r.out);
+        assert!(r.out.contains("The FAT wasn't checked"), "{}", r.out);
+    }
+    let r = exec(&["fsck", s(&path), "-f", "--json"]);
+    assert!(r.out.contains("\"fat_checked\": false"), "{}", r.out);
+    // nothing to repair with, so the two don't go together
+    let r = exec(&["fsck", s(&path), "-f", "--fix", "--yes"]);
+    assert_eq!(r.code, 2, "{}", r.err);
+}
+
+#[test]
+fn format_with_no_given_beforehand_shows_the_plan_and_writes_nothing() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("hdd.img");
+    fs::File::create(&path).unwrap().set_len(6 << 30).unwrap();
+    for flag in ["--no", "-n"] {
+        let r = exec(&["format", s(&path), "--all", flag]);
+        assert_eq!(r.code, 1, "{}{}", r.out, r.err);
+        assert!(r.out.contains("Content"), "{}", r.out);
+        assert!(r.out.contains("nothing was changed"), "{}", r.out);
+        assert!(!r.out.contains("Type yes"), "{}", r.out);
+    }
+    // still blank
+    let after = exec(&["info", s(&path)]).out;
+    assert!(!after.contains("XTAF"), "{after}");
+    assert_eq!(exec(&["format", s(&path), "--all", "--no", "--yes"]).code, 2);
+}
+
+#[test]
+fn recover_and_mount_take_the_same_choices_about_how_to_guess() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("vol.img");
+    let note = dir.path().join("note.txt");
+    fs::write(&note, b"hello").unwrap();
+    assert_eq!(exec(&["new-image", s(&path), "--size", "64M", "--partition"]).code, 0);
+    assert_eq!(exec(&["put", s(&path), s(&note), "\\note.txt"]).code, 0);
+    assert_eq!(exec(&["rm", s(&path), "\\note.txt"]).code, 0);
+
+    let r = exec(&["recover", s(&path), "--by-date", "--leaked-as-free"]);
+    assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+    assert!(r.out.contains("note.txt"), "{}", r.out);
+    assert!(r.out.contains("their dates decided"), "{}", r.out);
+    let r = exec(&["recover", s(&path), "--leaked-as-free", "--no-leaked-chains"]);
+    assert_eq!(r.code, 2, "{}", r.err);
+    // they say how to guess what is deleted, which a mount only does when asked to show it
+    let r = exec(&["mount", s(&path), "--by-date"]);
+    assert_eq!(r.code, 2, "{}", r.err);
+    assert!(r.err.contains("--deleted"), "{}", r.err);
+}
+
+#[test]
+fn a_console_cache_with_a_volume_in_it_is_read_and_not_written() {
+    use std::io::{Read, Seek, SeekFrom, Write};
+    let dir = TempDir::new().unwrap();
+    let cache = dir.path().join("cache.img");
+    let note = dir.path().join("note.txt");
+    fs::write(&note, b"hello").unwrap();
+    assert_eq!(exec(&["new-image", s(&cache), "--size", "2G", "--partition"]).code, 0);
+    assert_eq!(exec(&["put", s(&cache), s(&note), "\\cached.txt"]).code, 0);
+
+    // a hard drive with only Content formatted, and that volume put where its system cache is
+    let drive = dir.path().join("hdd.img");
+    fs::File::create(&drive).unwrap().set_len(6 << 30).unwrap();
+    let r = exec(&["format", s(&drive), "--partitions", "content", "--yes"]);
+    assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+    let mut start = vec![0u8; 8 << 20];
+    fs::File::open(&cache).unwrap().read_exact(&mut start).unwrap();
+    let mut file = fs::OpenOptions::new().write(true).open(&drive).unwrap();
+    file.seek(SeekFrom::Start(0x80000)).unwrap();
+    file.write_all(&start).unwrap();
+    drop(file);
+
+    let r = exec(&["info", s(&drive)]);
+    assert!(r.out.contains("read-only (console cache)"), "{}", r.out);
+    assert!(exec(&["info", s(&drive), "--json"]).out.contains("\"read_only\": true"));
+    let r = exec(&["ls", s(&drive), "syscache"]);
+    assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+    assert!(r.out.contains("cached.txt"), "{}", r.out);
+    assert_eq!(exec(&["fsck", s(&drive), "syscache"]).code, 0);
+    // naming no partition still means the drive's one, not the cache
+    assert!(!exec(&["ls", s(&drive)]).out.contains("cached.txt"));
+
+    for command in [
+        vec!["put", s(&drive), "syscache", s(&note), "\\new.txt"],
+        vec!["rm", s(&drive), "syscache", "\\cached.txt"],
+        vec!["fsck", s(&drive), "syscache", "--fix", "--yes"],
+    ] {
+        let r = exec(&command);
+        assert_ne!(r.code, 0, "{command:?}: {}", r.out);
+        assert!(r.err.contains("only opened for reading"), "{command:?}: {}", r.err);
+    }
 }

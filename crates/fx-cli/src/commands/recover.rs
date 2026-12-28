@@ -8,6 +8,21 @@ use crate::args::Args;
 use crate::target::{Session, TargetOptions, split_partition};
 use crate::{CliError, Context, Outcome, say};
 
+/// How deleted files are to be guessed, from the options `recover` and `mount --deleted` share.
+pub(crate) fn find_options(a: &Args) -> Result<FindOptions, CliError> {
+    if a.has("leaked-as-free") && a.has("no-leaked-chains") {
+        return Err(CliError::Usage(
+            "--leaked-as-free counts leaked clusters as free and --no-leaked-chains keeps them apart, choose one"
+                .into(),
+        ));
+    }
+    Ok(FindOptions {
+        adopt_leaked_chains: !a.has("no-leaked-chains"),
+        leaked_are_free: a.has("leaked-as-free"),
+        newer_first: a.has("by-date"),
+    })
+}
+
 /// Looks for what was deleted on a partition, and says how sure it is of each, gets it out to a
 /// folder of this computer, or puts it back where it was. Only `--restore` writes to the drive.
 pub fn recover(args: &[String], ctx: &mut Context) -> Outcome {
@@ -18,6 +33,8 @@ pub fn recover(args: &[String], ctx: &mut Context) -> Outcome {
         "only-intact",
         "all",
         "no-leaked-chains",
+        "leaked-as-free",
+        "by-date",
         "restore",
         "uncertain",
         "allow-pc-disk",
@@ -35,6 +52,7 @@ pub fn recover(args: &[String], ctx: &mut Context) -> Outcome {
         return Err(CliError::Usage("--path needs some text to look for in the path".into()));
     }
 
+    let how = find_options(&a)?;
     let restoring = a.has("restore");
     let uncertain = a.has("uncertain");
     if restoring && extract.is_some() {
@@ -54,9 +72,7 @@ pub fn recover(args: &[String], ctx: &mut Context) -> Outcome {
         session.partition.name(),
         size::format(session.partition.length())
     );
-    let found = session.volume.find_deleted(FindOptions {
-        adopt_leaked_chains: !a.has("no-leaked-chains"),
-    })?;
+    let found = session.volume.find_deleted(how)?;
     for note in &found.notes {
         say!(ctx, "  note    {note}");
     }

@@ -221,6 +221,26 @@ fn say_security(ctx: &mut Context, sector: &SecuritySector) {
         sector.claimed_length / 512,
         size::format(sector.claimed_length)
     );
+    let logo = match &sector.logo {
+        Some(logo) => format!(
+            "{} bytes{}, {} the hash the sector keeps",
+            logo.length,
+            if logo.is_png { " (PNG)" } else { "" },
+            if logo.matches { "has" } else { "does not have" }
+        ),
+        None => "none".to_string(),
+    };
+    say!(ctx, "    logo      {logo}");
+    say!(ctx, "    logo hash {}", security::hex(&sector.logo_hash));
+    let signature = if sector.signature.iter().all(|&b| b == 0) {
+        "none".to_string()
+    } else {
+        format!(
+            "256 bytes starting {}, not checked",
+            security::hex(&sector.signature[..8])
+        )
+    };
+    say!(ctx, "    signature {signature}");
 }
 
 /// What a USB drive's `Data0000` says. The signature over it isn't checked.
@@ -293,6 +313,7 @@ fn info_json(target: &Target, scan: &DriveScan, usage: bool, find: bool) -> Resu
             ("used_bytes", state.used_bytes.into()),
             ("total_bytes", state.total_bytes.into()),
             ("error", state.error.into()),
+            ("read_only", state.read_only.into()),
         ])
     });
     Ok(Json::Object(vec![
@@ -317,12 +338,23 @@ fn info_json(target: &Target, scan: &DriveScan, usage: bool, find: bool) -> Resu
 
 fn security_json(sector: Option<SecuritySector>) -> Json {
     let Some(sector) = sector else { return Json::Null };
+    let logo = match &sector.logo {
+        Some(logo) => Json::Object(vec![
+            ("bytes", logo.length.into()),
+            ("png", logo.is_png.into()),
+            ("matches_hash", logo.matches.into()),
+        ]),
+        None => Json::Null,
+    };
     Json::Object(vec![
         ("model", sector.model.into()),
         ("firmware", sector.firmware.into()),
         ("serial", sector.serial.into()),
         ("sectors", (sector.claimed_length / 512).into()),
         ("claimed_bytes", sector.claimed_length.into()),
+        ("logo_hash", security::hex(&sector.logo_hash).into()),
+        ("logo", logo),
+        ("signature", security::hex(&sector.signature).into()),
     ])
 }
 
@@ -359,6 +391,8 @@ struct PartitionState {
     used_bytes: Option<u64>,
     total_bytes: Option<u64>,
     error: Option<String>,
+    /// A console cache with a volume in it.
+    read_only: bool,
 }
 
 impl PartitionState {
@@ -380,6 +414,9 @@ impl PartitionState {
                 if let (Some(used), Some(total)) = (self.used_bytes, self.total_bytes) {
                     text += &format!(", {} used of {}", size::format(used), size::format(total));
                 }
+                if self.read_only {
+                    text += ", read-only (console cache)";
+                }
                 text
             }
         }
@@ -391,11 +428,8 @@ fn inspect(target: &Target, p: &DetectedPartition, with_usage: bool) -> Partitio
         state,
         ..PartitionState::default()
     };
-    if !p.spec.is_fatx() {
-        return only("not_fatx");
-    }
     if !p.can_mount() {
-        return only("unformatted");
+        return only(if p.spec.is_fatx() { "unformatted" } else { "not_fatx" });
     }
     let described = (|| -> fx_core::Result<PartitionState> {
         let mut vol = scanner::open_partition(&target.device, p, false)?;
@@ -414,10 +448,12 @@ fn inspect(target: &Target, p: &DetectedPartition, with_usage: bool) -> Partitio
         }
         Ok(state)
     })();
-    described.unwrap_or_else(|err| PartitionState {
+    let mut state = described.unwrap_or_else(|err| PartitionState {
         error: Some(err.to_string()),
         ..only("damaged")
-    })
+    });
+    state.read_only = p.read_only();
+    state
 }
 
 /// How the questions of a repair get answered.
@@ -449,9 +485,11 @@ impl Answers {
 }
 
 pub fn fsck(args: &[String], ctx: &mut Context) -> Outcome {
-    let a = Args::parse(args, &TargetOptions::values(&[]))?;
+    // here -f is what it is for fsck.fatx, not --force
+    let a = Args::parse_with(args, &TargetOptions::values(&[]), &[('f', "no-fat")])?;
     a.reject_unknown(&TargetOptions::known(&[
         "fix",
+        "no-fat",
         "allow-pc-disk",
         "yes",
         "no",
@@ -462,6 +500,14 @@ pub fn fsck(args: &[String], ctx: &mut Context) -> Outcome {
     let opts = TargetOptions::from_args(&a)?;
     let (partition, _) = split_partition(a.positional.get(1..).unwrap_or_default());
     let fix = a.has("fix");
+    let no_fat = a.has("no-fat");
+    if no_fat && fix {
+        return Err(CliError::Usage(
+            "--no-fat is for looking at a volume whose FAT is damaged, nothing can be safely put right without it. \
+             Leave --fix out."
+                .into(),
+        ));
+    }
     let answers = Answers::from_args(&a, fix)?;
     let json = a.has("json");
     if json && fix && answers == Answers::Ask {
@@ -472,7 +518,7 @@ pub fn fsck(args: &[String], ctx: &mut Context) -> Outcome {
 
     let mut session = Session::open_for_fsck(spec, partition.as_deref(), fix, a.has("allow-pc-disk"), &opts)?;
     if json {
-        return fsck_json(ctx, &mut session, fix, answers);
+        return fsck_json(ctx, &mut session, fix, answers, no_fat);
     }
     opts.announce(ctx, fix);
     say!(
@@ -481,9 +527,15 @@ pub fn fsck(args: &[String], ctx: &mut Context) -> Outcome {
         session.partition.name(),
         size::format(session.partition.length())
     );
-    let report = session.volume.check(false, |_| {})?;
+    let report = check(&mut session, no_fat)?;
     show_issues(ctx, &report);
     show_totals(ctx, &report);
+    if no_fat {
+        say!(
+            ctx,
+            "The FAT wasn't checked: chains, sizes against chains, shared and leaked clusters weren't looked at."
+        );
+    }
 
     if !fix {
         if report.errors() > 0 {
@@ -494,7 +546,13 @@ pub fn fsck(args: &[String], ctx: &mut Context) -> Outcome {
             return Ok(1);
         }
         if report.warnings() > 0 {
-            say!(ctx, "No damage, but there are warnings. --fix can go through them.");
+            if no_fat {
+                say!(ctx, "No damage found in the folders, but there are warnings.");
+            } else {
+                say!(ctx, "No damage, but there are warnings. --fix can go through them.");
+            }
+        } else if no_fat {
+            say!(ctx, "Nothing wrong found in the folders.");
         } else {
             say!(ctx, "Clean.");
         }
@@ -537,9 +595,18 @@ pub fn fsck(args: &[String], ctx: &mut Context) -> Outcome {
     Ok(0)
 }
 
+/// The whole check, or the one that leaves the FAT alone.
+fn check(session: &mut Session, no_fat: bool) -> Result<FsckReport, CliError> {
+    Ok(if no_fat {
+        session.volume.check_without_fat(|_| {})?
+    } else {
+        session.volume.check(false, |_| {})?
+    })
+}
+
 /// `fsck --json`: the same check and the same repairs, said once, at the end.
-fn fsck_json(ctx: &mut Context, session: &mut Session, fix: bool, answers: Answers) -> Outcome {
-    let report = session.volume.check(false, |_| {})?;
+fn fsck_json(ctx: &mut Context, session: &mut Session, fix: bool, answers: Answers, no_fat: bool) -> Outcome {
+    let report = check(session, no_fat)?;
     let mut proposals = Vec::new();
     let repairs = if fix && !report.is_clean() {
         let repairs = session.volume.repair(
@@ -628,6 +695,7 @@ fn report_fields(report: &FsckReport) -> Vec<(&'static str, Json)> {
         ("files", report.files.into()),
         ("file_bytes", report.file_bytes.into()),
         ("used_clusters", report.used_clusters.into()),
+        ("fat_checked", (!report.fat_skipped).into()),
         ("issues", Json::Array(issues.collect())),
     ]
 }
@@ -670,6 +738,17 @@ fn show_issues(ctx: &mut Context, report: &FsckReport) {
 }
 
 fn show_totals(ctx: &mut Context, report: &FsckReport) {
+    if report.fat_skipped {
+        // which clusters are in use is what the FAT says, so that isn't counted
+        say!(
+            ctx,
+            "{} folders, {} files, {} of data",
+            report.directories,
+            report.files,
+            size::format(report.file_bytes)
+        );
+        return;
+    }
     say!(
         ctx,
         "{} folders, {} files, {} of data, {} clusters in use",

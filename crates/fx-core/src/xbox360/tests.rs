@@ -902,3 +902,74 @@ mod usb_drives {
         assert_eq!(found, [(5 * 512, Flavor::Xbox360), (3 * MIB + 77 * 512, Flavor::Xbox)]);
     }
 }
+
+/// The system and game caches of a hard drive, which a title may have formatted.
+mod hard_drive_caches {
+    use super::*;
+    use crate::fatx::{self, FormatOptions};
+
+    const VISIBLE: u64 = 6 * GIB;
+
+    fn put_file(device: &Device, offset: u64, length: u64) {
+        fatx::format(device, offset, length, &FormatOptions::default(), |_| {}).unwrap();
+        let slice: Device = Arc::new(crate::device::SliceDevice::new(device.clone(), offset, length, true).unwrap());
+        let mut volume = fatx::FatxVolume::open(slice, true).unwrap();
+        let root = volume.root();
+        let file = volume.create_file(root, "cached.bin").unwrap();
+        volume.write(file, 0, b"temporary").unwrap();
+        volume.flush().unwrap();
+    }
+
+    fn cache<'a>(scan: &'a scanner::DriveScan, id: &str) -> &'a scanner::DetectedPartition {
+        scan.partitions.iter().find(|p| p.id() == id).unwrap()
+    }
+
+    fn read_back(device: &Device, part: &scanner::DetectedPartition) -> Vec<u8> {
+        let mut volume = scanner::open_partition(device, part, false).unwrap();
+        assert!(volume.is_read_only());
+        let file = volume.find("\\cached.bin").unwrap().expect("the file in the cache");
+        let mut data = vec![0u8; 9];
+        volume.read(file, 0, &mut data).unwrap();
+        data
+    }
+
+    #[test]
+    fn a_cache_without_a_volume_stays_what_it_was() {
+        let (memory, device) = drive(VISIBLE);
+        claim(&memory, VISIBLE);
+        let scan = scanner::scan(device.as_ref()).unwrap();
+        for id in ["syscache", "gamecache"] {
+            let part = cache(&scan, id);
+            assert!(!part.can_mount() && !part.read_only() && !part.spec.is_fatx());
+        }
+    }
+
+    #[test]
+    fn caches_with_a_volume_are_read_and_never_written() {
+        let (memory, device) = drive(VISIBLE);
+        claim(&memory, VISIBLE);
+        put_file(&device, layout::SYSTEM_CACHE_OFFSET, layout::CACHE_VOLUME_LENGTH);
+        put_file(&device, layout::GAME_CACHE_OFFSET, layout::CACHE_VOLUME_LENGTH);
+
+        let scan = scanner::scan(device.as_ref()).unwrap();
+        for id in ["syscache", "gamecache"] {
+            let part = cache(&scan, id);
+            assert!(part.can_mount() && part.read_only(), "{id}");
+            // still not something `format` lays out
+            assert!(!part.spec.is_fatx());
+            assert_eq!(part.length(), layout::CACHE_VOLUME_LENGTH);
+            assert_eq!(read_back(&device, part), b"temporary");
+            let err = scanner::open_partition(&device, part, true).err().unwrap();
+            assert!(err.to_string().contains("only opened for reading"), "{err}");
+        }
+    }
+
+    #[test]
+    fn a_game_cache_made_the_length_fatx_uses_is_read_with_that_length() {
+        let (memory, device) = drive(VISIBLE);
+        claim(&memory, VISIBLE);
+        put_file(&device, layout::GAME_CACHE_OFFSET, layout::GAME_CACHE_LENGTH);
+        let scan = scanner::scan(device.as_ref()).unwrap();
+        assert_eq!(read_back(&device, cache(&scan, "gamecache")), b"temporary");
+    }
+}

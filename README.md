@@ -125,11 +125,12 @@ To practise without risking anything: `freexplorer-rs new-image practice.img --s
 
 To build it yourself you need [Rust](https://rustup.rs) 1.95 or newer: see [docs/BUILDING.md](docs/BUILDING.md).
 
-## Warning about small USB sticks
+## Not tried on hardware yet (December 27 changes)
 
-According to the Velocity-Next wiki, the console uses 4-byte FAT entries on the data partition of a USB stick whatever its
-size. This program uses 2 bytes when the partition is under 1 GiB (with 16 KiB clusters). Until it has been checked with a
-real stick, **don't write to such a stick**: see the
+The 4-byte FAT on small USB sticks, the `fsck` report of invalid chain endings and the reading of the security sector's logo
+and signature are built and pass their tests with simulated images, but **they have not been tried on real hardware**.
+Before writing to a USB stick with less than 1 GiB of data, check that `ls` shows what the console put there. The same goes
+for the read-only opening of hard drive caches. More in the
 [comparison](docs/COMPARISON.md#1-does-this-version-meet-the-standards).
 
 ## Sources

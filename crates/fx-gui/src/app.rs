@@ -517,6 +517,7 @@ impl App {
         self.selected_part = parts
             .iter()
             .find(|p| p.id() == layout::CONTENT_ID && p.can_mount())
+            .or_else(|| parts.iter().find(|p| p.can_mount() && !p.detected.read_only()))
             .or_else(|| parts.iter().find(|p| p.can_mount()))
             .or_else(|| parts.first())
             .map(|p| p.id().to_string());
@@ -645,7 +646,9 @@ impl App {
         }
         // in try-out mode nothing reaches the drive, so there is nothing to be careful about
         let try_out = self.mount_choices.changes_path().is_some();
-        if self.allow_writing && !try_out {
+        // a console cache is mounted for reading whatever the tick says, so there's nothing to ask
+        let write = self.allow_writing && !part.detected.read_only();
+        if write && !try_out {
             if let Some(disk) = &source.disk
                 && let Err(why) = safety::check_write(disk, false)
             {
@@ -662,7 +665,13 @@ impl App {
             );
             return;
         }
-        self.start_mount(source, part, self.allow_writing);
+        if self.allow_writing && !write {
+            self.add_log(format!(
+                "{} is a console cache: it is mounted read-only.",
+                part.detected.name()
+            ));
+        }
+        self.start_mount(source, part, write);
     }
 
     fn start_mount(&mut self, source: SourceRow, part: PartRow, write: bool) {
@@ -1123,6 +1132,13 @@ impl App {
 
     /// Whether the explorer may write now, saying why if it may not.
     fn explorer_may_write(&mut self, at: &jobs::Where) -> bool {
+        if at.part.read_only() {
+            self.show_error(format!(
+                "{} is a console cache, it is only opened for reading.",
+                at.part.name()
+            ));
+            return false;
+        }
         if let Some(problem) = self.mount_choices.changes_problem() {
             self.show_error(problem);
             return false;
