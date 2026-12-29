@@ -283,7 +283,7 @@ impl FatxVolume {
     // ---- directory plumbing ----
 
     /// Length of the longest path under a directory, counted from the directory itself.
-    fn deepest_below(&mut self, directory: NodeId) -> Result<usize> {
+    pub(super) fn deepest_below(&mut self, directory: NodeId) -> Result<usize> {
         let mut deepest = 0;
         let mut pending = vec![(directory, 0usize)];
         while let Some((dir, length)) = pending.pop() {

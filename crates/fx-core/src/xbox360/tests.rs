@@ -3,7 +3,7 @@ use std::sync::Arc;
 use super::formatter::{self, HddFormatOptions};
 use super::layout::{self, SECURITY_SECTOR_OFFSET};
 use super::scanner::{self, DriveKind};
-use crate::device::{BlockDevice, Device, MemoryDevice};
+use crate::device::{BlockDevice, Device, MemoryDevice, read_vec};
 use crate::fatx::{Flavor, Geometry};
 use crate::testing::*;
 
@@ -972,4 +972,105 @@ mod hard_drive_caches {
         let scan = scanner::scan(device.as_ref()).unwrap();
         assert_eq!(read_back(&device, cache(&scan, "gamecache")), b"temporary");
     }
+}
+
+// ---- drives that must not be written to ----
+
+/// What FATXplorer leaves for Bad Storage: a security sector that declares less than the drive,
+/// Content laid out over all of it, its root cluster written as 0 and the marker.
+fn bad_storage_drive() -> (Arc<MemoryDevice>, Device) {
+    let (memory, device) = drive(16 * GIB);
+    formatter::format(&device, &["content"], &HddFormatOptions::default(), |_, _| {}).unwrap();
+    {
+        let content = &scanner::scan(device.as_ref()).unwrap();
+        let content = content.partitions.iter().find(|p| p.id() == "content").unwrap();
+        let mut volume = scanner::open_partition(&device, content, true).unwrap();
+        let root = volume.root();
+        volume.create_directory(root, "Content").unwrap();
+        volume.close().unwrap();
+    }
+    claim(&memory, 8 * GIB);
+    memory.write_at(layout::CONTENT_OFFSET + 0x0C, &[0; 4]).unwrap();
+    memory
+        .write_at(
+            layout::CONTENT_OFFSET + layout::BAD_STORAGE_MARKER_OFFSET,
+            layout::BAD_STORAGE_MARKER,
+        )
+        .unwrap();
+    (memory, device)
+}
+
+#[test]
+fn a_bad_storage_drive_is_read_over_its_whole_length() {
+    let (_, device) = bad_storage_drive();
+    let scan = scanner::scan(device.as_ref()).unwrap();
+    assert!(scan.bad_storage);
+    let content = scan.partitions.iter().find(|p| p.id() == "content").unwrap();
+    assert_eq!(content.length(), 16 * GIB - layout::CONTENT_OFFSET);
+
+    let mut volume = scanner::open_partition(&device, content, true).unwrap();
+    assert!(volume.is_read_only());
+    assert!(volume.read_only_reason().unwrap().contains("Bad Storage"));
+    let root = volume.root();
+    assert_eq!(volume.children(root).unwrap()[0].name, "Content");
+    assert!(volume.create_directory(root, "Nueva").is_err());
+}
+
+#[test]
+fn formatting_leaves_the_content_of_a_bad_storage_drive_alone() {
+    let (memory, device) = bad_storage_drive();
+    let before = read_vec(memory.as_ref(), layout::CONTENT_OFFSET, 0x1000).unwrap();
+    for ids in [&["content"][..], &ALL[..]] {
+        let refused = formatter::format(&device, ids, &HddFormatOptions::default(), |_, _| {});
+        assert!(refused.unwrap_err().to_string().contains("Bad Storage"));
+    }
+    assert_eq!(
+        read_vec(memory.as_ref(), layout::CONTENT_OFFSET, 0x1000).unwrap(),
+        before
+    );
+    // the partitions that sit before Content are where they always are
+    formatter::format(&device, &["compat"], &HddFormatOptions::default(), |_, _| {}).unwrap();
+}
+
+#[test]
+fn a_retail_layout_is_not_written_over_a_devkit_drive() {
+    for formatted in [false, true] {
+        let (memory, device) = drive(8 * GIB);
+        let content: u64 = 0xC660_0000;
+        let words = [
+            layout::DEVKIT_HEADER_ID,
+            0,
+            (content / 512) as u32,
+            ((8 * GIB - content) / 512) as u32,
+            0x5B_3000,
+            0x8_0000,
+        ];
+        let head: Vec<u8> = words.iter().flat_map(|w| w.to_be_bytes()).collect();
+        memory.write_at(0, &head).unwrap();
+        if formatted {
+            crate::fatx::format(&device, content, 8 * GIB - content, &Default::default(), |_| {}).unwrap();
+        }
+        for id in ALL {
+            let refused = formatter::format(&device, &[id], &HddFormatOptions::default(), |_, _| {});
+            assert!(refused.unwrap_err().to_string().contains("development console"));
+        }
+        assert_eq!(scanner::scan(device.as_ref()).unwrap().kind, DriveKind::Devkit);
+    }
+}
+
+#[test]
+fn a_volume_laid_out_for_the_whole_drive_is_only_read() {
+    let (memory, device) = drive(16 * GIB);
+    formatter::format(&device, &["content"], &HddFormatOptions::default(), |_, _| {}).unwrap();
+    claim(&memory, 8 * GIB);
+
+    let scan = scanner::scan(device.as_ref()).unwrap();
+    let content = scan.partitions.iter().find(|p| p.id() == "content").unwrap();
+    let mut volume = scanner::open_partition(&device, content, true).unwrap();
+    let expected = Geometry::compute(16 * GIB - layout::CONTENT_OFFSET, 0x20).unwrap();
+    assert_eq!(volume.geometry().data_offset, expected.data_offset);
+    assert!(volume.is_read_only());
+    let root = volume.root();
+    let refused = volume.create_directory(root, "Nueva").unwrap_err();
+    assert!(refused.to_string().contains("security sector"), "{refused}");
 }

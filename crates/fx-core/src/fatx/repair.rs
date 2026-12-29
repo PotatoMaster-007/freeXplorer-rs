@@ -18,8 +18,8 @@
 use std::collections::HashSet;
 
 use super::check::{FsckReport, Owned};
-use super::name::MAX_LENGTH;
-use super::node::{Attributes, Node, NodeId};
+use super::name::{MAX_LENGTH, MAX_PATH_LENGTH};
+use super::node::{Attributes, Listing, Node, NodeId};
 use super::volume::{ENTRY_SIZE, FatxVolume, MAX_ENTRIES_PER_DIRECTORY, MAX_FILE_SIZE};
 use crate::error::{Error, ErrorKind, Result};
 use crate::size;
@@ -111,6 +111,8 @@ pub(super) enum Problem {
     OddEnd {
         cluster: u32,
     },
+    /// an entry earlier in the same folder has this name
+    DuplicateName,
 }
 
 impl Problem {
@@ -123,6 +125,7 @@ impl Problem {
             Problem::ShortChain { .. } => "short-chain",
             Problem::LongChain { .. } => "long-chain",
             Problem::OddEnd { .. } => "odd-end",
+            Problem::DuplicateName => "duplicate-name",
         }
     }
 }
@@ -165,6 +168,8 @@ pub enum ProposalKind {
     FreeLeakedChains,
     /// write the end mark a console takes at the end of a chain
     FixChainEnd,
+    /// give an entry that has the name of another one in its folder a name of its own
+    RenameDuplicate,
 }
 
 /// A question about one fix, for whoever is in charge to answer.
@@ -351,6 +356,42 @@ impl FatxVolume {
         Ok(out)
     }
 
+    /// A name like the one `id` has that nothing else in its folder has: `name~1.ext`.
+    fn unused_name(&mut self, id: NodeId) -> Result<String> {
+        let name = self.nodes[id.0].name.clone();
+        let parent = self.nodes[id.0].parent.unwrap_or(self.root);
+        let taken: HashSet<String> = self
+            .child_ids(parent)?
+            .into_iter()
+            .map(|child| Listing::key(&self.nodes[child.0].name))
+            .collect();
+        let (stem, extension) = match name.rfind('.') {
+            Some(dot) if dot > 0 && name.len() - dot <= 8 => name.split_at(dot),
+            _ => (name.as_str(), ""),
+        };
+        // a path that is already close to the limit must not get longer
+        let below = if self.nodes[id.0].is_directory() {
+            self.deepest_below(id)?
+        } else {
+            0
+        };
+        let longest = if self.path_of(id).len() + below + 4 > MAX_PATH_LENGTH {
+            name.chars().count()
+        } else {
+            MAX_LENGTH
+        };
+        let mut number = 1u32;
+        loop {
+            let mark = format!("~{number}");
+            let keep = longest.saturating_sub(mark.len() + extension.chars().count());
+            let candidate = format!("{}{mark}{extension}", stem.chars().take(keep).collect::<String>());
+            if !taken.contains(&Listing::key(&candidate)) {
+                return Ok(candidate);
+            }
+            number += 1;
+        }
+    }
+
     fn put_right(
         &mut self,
         finding: &Finding,
@@ -397,6 +438,23 @@ impl FatxVolume {
             }
             Problem::BrokenChain { broken, is_folder } => {
                 self.put_chain_right(finding, *broken, *is_folder, decide, out)
+            }
+            Problem::DuplicateName => {
+                let new_name = self.unused_name(id)?;
+                if !ask(
+                    decide,
+                    ProposalKind::RenameDuplicate,
+                    finding,
+                    "another entry in its folder has the same name",
+                    format!("Rename this one to {new_name}?"),
+                    true,
+                    false,
+                ) {
+                    return Ok(Outcome::Refused);
+                }
+                self.nodes[id.0].name = new_name;
+                self.write_entry(id)?;
+                Ok(Outcome::Done)
             }
             Problem::OddEnd { cluster } => {
                 let cluster = *cluster;

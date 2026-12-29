@@ -1,6 +1,7 @@
 use super::layout::{self, PartitionSpec};
+use super::scanner;
 use crate::device::Device;
-use crate::error::{Error, Result};
+use crate::error::{Error, ErrorKind, Result};
 use crate::fatx::{self, Flavor, FormatOptions, Geometry};
 
 #[derive(Debug, Clone)]
@@ -39,6 +40,15 @@ pub fn plan<S: AsRef<str>>(
     partition_ids: &[S],
     options: &HddFormatOptions,
 ) -> Result<Vec<FormatStep>> {
+    // These come before anything is worked out, so a dry run says what the real thing would.
+    if scanner::is_devkit_drive(device.as_ref())? {
+        return Err(Error::fatx(
+            ErrorKind::InvalidOperation,
+            "this is the drive of a development console. Only the layout of a retail drive can be \
+             formatted, and its partitions sit inside the devkit's own, so writing them would damage \
+             what is on it",
+        ));
+    }
     let visible = layout::visible_length(device.as_ref())?;
     let mut steps = Vec::new();
     let mut seen: Vec<String> = Vec::new();
@@ -60,6 +70,13 @@ pub fn plan<S: AsRef<str>>(
         }
 
         let is_content = spec.id == layout::CONTENT_ID;
+        if is_content && layout::is_bad_storage(device.as_ref())? {
+            return Err(Error::fatx(
+                ErrorKind::InvalidOperation,
+                "Content was formatted for Bad Storage. Formatting it here would cut it down to the size \
+                 the security sector declares and erase what is on it",
+            ));
+        }
         if is_content && options.content_length > 0 {
             spec.length = spec.length.min(options.content_length / 512 * 512);
         }
@@ -83,6 +100,9 @@ pub fn plan<S: AsRef<str>>(
             (true, chosen) => chosen,
             (false, _) => 0x20,
         };
+        if !Geometry::is_valid_sectors_per_cluster(spc) {
+            return Err(Error::invalid(format!("{spc} sectors per cluster doesn't make sense")));
+        }
         let geometry = Geometry::compute(spec.length, spc)?;
         steps.push(FormatStep {
             partition: spec,

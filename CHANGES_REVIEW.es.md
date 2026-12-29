@@ -6,6 +6,18 @@ Esta revisión prepara la siguiente candidata del fork, **1.0.0-rc.3**. Las etiq
 
 Esta copia incorpora correcciones y mejoras al código fuente. No significa que se haya certificado el programa para todas las unidades físicas: nada se probó con un disco Xbox 360 real. Sí se ejecutaron, con Rust 1.100 en Linux, `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` y `cargo test --workspace`, y las tres pasan. Está declarado Rust 1.95 como versión mínima porque lo exige egui 0.37.
 
+## Cambios del 29 de diciembre de 2026
+
+- **Bad Storage:** un disco formateado para Bad Storage (marca `BSTORAGE` en `content` + 0x858, clúster raíz 0) ahora se lee
+  con el tamaño completo. Se abre solo en lectura y `format` rechaza `content`.
+- **Kits de desarrollo:** `format` rechaza la distribución retail en un disco devkit.
+- **Geometría alternativa:** el volumen que solo tiene sentido con el tamaño completo del disco se abre solo en lectura.
+- **`fsck`:** avisa de dos entradas con el mismo nombre en una carpeta y `--fix` propone renombrar la segunda.
+- **Clústeres grandes:** se leen volúmenes de hasta 512 KiB por clúster. Se sigue formateando con 64 KiB como máximo.
+- `info --json` añade `bad_storage` y `read_only_reason`.
+- **Pendiente:** `format --content-size` crea un volumen que luego se abre con otra geometría (viene del original).
+- **Sin probar:** Windows, macOS y ningún disco real. Las pruebas usan imágenes simuladas.
+
 ## Unión del 28 de diciembre de 2026
 
 La versión rc3-extras y los cambios del 27 de diciembre (FAT en USB, fin de cadena y sector de seguridad) se habían hecho por

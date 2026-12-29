@@ -4,6 +4,18 @@
 
 This fork's next release candidate is **1.0.0-rc.3**. Tags already published must remain unchanged; this revision therefore uses a new candidate number. This copy includes source-code fixes and improvements. It does not certify the program for every physical drive: no Xbox 360 disk was tested as part of this review. The project reports that, on Linux with Rust 1.100, `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --workspace` all passed. Rust 1.95 is the declared minimum because egui 0.37 requires it.
 
+## Changes of December 29, 2026
+
+- **Bad Storage:** a drive formatted for Bad Storage (`BSTORAGE` marker at content + 0x858, root cluster 0) is now read over
+  its whole length. It is opened for reading only and `format` refuses its content partition.
+- **Development kits:** `format` refuses to write a retail layout on a devkit drive.
+- **Alternative geometry:** a volume that only makes sense with the whole drive's length is opened for reading only.
+- **`fsck`:** reports two entries with the same name in a folder, and `--fix` offers to rename the second one.
+- **Big clusters:** volumes with up to 512 KiB per cluster can be read. Formatting still stops at 64 KiB.
+- `info --json` adds `bad_storage` and `read_only_reason`.
+- **Open:** `format --content-size` makes a volume that is later opened with another geometry (inherited from upstream).
+- **Not tested:** Windows, macOS or any real drive. The tests use simulated images.
+
 ## Merge of December 28, 2026
 
 The rc3-extras version and the December 27 changes (FAT on USB, end of chain and security sector) had been made separately on

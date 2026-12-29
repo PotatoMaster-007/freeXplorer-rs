@@ -4304,3 +4304,69 @@ mod undeleting {
         assert_eq!(names_in(&mut volume, "\\saves"), ["keep.bin", "moved.bin"]);
     }
 }
+
+// ---- names that are there twice, and clusters bigger than what is written ----
+
+#[test]
+fn two_entries_with_the_same_name_are_reported_and_one_renamed() {
+    let device = Arc::new(MemoryDevice::new(64 << 20));
+    let shared: Device = device.clone();
+    format(&shared, 0, shared.len(), &FormatOptions::default(), |_| {}).unwrap();
+    let mut volume = open(&device);
+    let root = volume.root();
+    let first = volume.create_file(root, "save.bin").unwrap();
+    volume.write(first, 0, b"first").unwrap();
+    let second = volume.create_file(root, "SAVE.tmp").unwrap();
+    volume.write(second, 0, b"second").unwrap();
+    volume.flush().unwrap();
+
+    // only a damaged disk has this, so the second name is put on the volume by hand
+    let at = volume.geometry().cluster_offset(1) + 64 + 2;
+    device.write_at(at, b"SAVE.bin").unwrap();
+    drop(volume);
+
+    let mut volume = open(&device);
+    let report = volume.check(false, |_| {}).unwrap();
+    assert_eq!((report.errors(), report.warnings()), (0, 1));
+
+    let done = volume
+        .repair(|p| p.kind == ProposalKind::RenameDuplicate && p.safe, |_| {})
+        .unwrap();
+    assert_eq!(done.fixed, 1);
+    assert!(done.after.is_clean());
+    let renamed = volume.resolve("\\SAVE~1.bin").unwrap();
+    let mut data = [0u8; 6];
+    volume.read(renamed, 0, &mut data).unwrap();
+    assert_eq!(&data, b"second");
+}
+
+#[test]
+fn big_clusters_are_read_and_never_written() {
+    let device = Arc::new(MemoryDevice::new(2 << 30));
+    let shared: Device = device.clone();
+    let options = FormatOptions {
+        sectors_per_cluster: 512,
+        ..Default::default()
+    };
+    assert!(format(&shared, 0, shared.len(), &options, |_| {}).is_err());
+
+    // what `fatx` would have written: the header, the media entry, a closed root and a blank cluster
+    let geometry = Geometry::compute(2 << 30, 512).unwrap();
+    let mut head = b"XTAF".to_vec();
+    for word in [0x1234_5678u32, 512, 1] {
+        head.extend_from_slice(&word.to_be_bytes());
+    }
+    device.write_at(0, &head).unwrap();
+    device.write_at(0x1000, &[0xFF, 0xF8, 0xFF, 0xFF]).unwrap();
+    device
+        .write_at(geometry.data_offset, &vec![0xFF; geometry.cluster_size as usize])
+        .unwrap();
+
+    let mut volume = open(&device);
+    assert_eq!(volume.cluster_size(), 256 << 10);
+    assert!(volume.is_read_only());
+    assert!(volume.read_only_reason().unwrap().contains("64 KB"));
+    let root = volume.root();
+    assert!(volume.children(root).unwrap().is_empty());
+    assert_eq!(kind(volume.create_file(root, "nuevo")), ErrorKind::ReadOnly);
+}

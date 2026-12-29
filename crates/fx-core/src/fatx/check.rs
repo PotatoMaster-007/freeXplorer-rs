@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use super::name;
-use super::node::NodeId;
+use super::node::{Listing, NodeId};
 use super::repair::{Break, Broken, Finding, MAX_FINDINGS, Problem};
 use super::volume::{FatxVolume, MAX_ENTRIES_PER_DIRECTORY};
 use crate::error::Result;
@@ -336,12 +336,29 @@ impl FatxVolume {
                 );
             }
 
+            // names are looked up without regard to case, the first of two that match wins
+            let mut names = HashSet::new();
             for child in children {
                 let path = self.path_of(child);
                 let (child_name, is_dir, first_cluster, size) = {
                     let n = &self.nodes[child.0];
                     (n.name.clone(), n.is_directory(), n.first_cluster, n.size)
                 };
+
+                if !names.insert(Listing::key(&child_name)) {
+                    report.add(
+                        Severity::Warning,
+                        format!("{path}: another entry in this folder has the same name, only one can be opened by it"),
+                    );
+                    add_finding(
+                        &mut findings,
+                        Finding {
+                            entry: child,
+                            path: path.clone(),
+                            what: Problem::DuplicateName,
+                        },
+                    );
+                }
 
                 if !name::is_valid(&child_name) {
                     report.add(

@@ -330,6 +330,12 @@ impl Session {
         let partition = pick(&scan, partition)?;
         let mut volume = scanner::open_partition(&target.device, &partition, write)?;
         volume.set_shorten_names(options.cutname);
+        if write && let Some(why) = volume.read_only_reason() {
+            return Err(CliError::Failed(format!(
+                "{} can't be opened for writing: {why}",
+                partition.name()
+            )));
+        }
         if write {
             if check_integrity {
                 let report = volume.check(false, |_| {})?;

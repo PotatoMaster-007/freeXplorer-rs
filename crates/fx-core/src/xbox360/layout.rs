@@ -96,6 +96,27 @@ pub fn visible_length(device: &dyn BlockDevice) -> Result<u64> {
     Ok(visible)
 }
 
+/// What FATXplorer writes in the header of the content partition when it formats a drive for
+/// Bad Storage, and where, counted from the start of that partition.
+pub const BAD_STORAGE_MARKER: &[u8; 8] = b"BSTORAGE";
+pub const BAD_STORAGE_MARKER_OFFSET: u64 = 0x858;
+
+/// Whether the content partition is one that was formatted for Bad Storage. It runs to the end
+/// of the drive, whatever the security sector declares.
+pub fn is_bad_storage(device: &dyn BlockDevice) -> Result<bool> {
+    if device.len() < CONTENT_OFFSET + BAD_STORAGE_MARKER_OFFSET + 8 {
+        return Ok(false);
+    }
+    Ok(read_vec(device, CONTENT_OFFSET, 4)? == b"XTAF"
+        && read_vec(device, CONTENT_OFFSET + BAD_STORAGE_MARKER_OFFSET, 8)? == BAD_STORAGE_MARKER)
+}
+
+/// How long the content partition of a Bad Storage drive is: all of the drive that a 32 bit
+/// sector count reaches, which is what the patch gives the console.
+pub fn bad_storage_content_length(device_length: u64) -> u64 {
+    ((device_length / 512).min(0xFFFF_FFFF) * 512).saturating_sub(CONTENT_OFFSET)
+}
+
 /// A serial number's worth of printable text where the security sector starts.
 pub fn looks_like_security_sector(device: &dyn BlockDevice) -> Result<bool> {
     if device.len() < SECURITY_SECTOR_OFFSET + 0x20 {

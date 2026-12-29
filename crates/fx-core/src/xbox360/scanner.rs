@@ -60,6 +60,8 @@ pub struct DriveScan {
     pub kind: DriveKind,
     pub visible_length: u64,
     pub has_security_sector: bool,
+    /// The content partition was formatted for Bad Storage, see `layout::is_bad_storage`.
+    pub bad_storage: bool,
     pub partitions: Vec<DetectedPartition>,
 }
 
@@ -85,6 +87,7 @@ pub fn scan(device: &dyn BlockDevice) -> Result<DriveScan> {
             kind: DriveKind::SinglePartition,
             visible_length: spec.length,
             has_security_sector: false,
+            bad_storage: false,
             partitions: vec![DetectedPartition {
                 spec,
                 has_signature: true,
@@ -97,8 +100,12 @@ pub fn scan(device: &dyn BlockDevice) -> Result<DriveScan> {
     let security = layout::looks_like_security_sector(device)?;
     let mut found = Vec::new();
     let mut any_fatx = false;
+    let bad_storage = layout::is_bad_storage(device)?;
 
     for mut spec in layout::partitions(visible) {
+        if bad_storage && spec.id == layout::CONTENT_ID {
+            spec.length = layout::bad_storage_content_length(device.len());
+        }
         if spec.length == 0 || spec.end() > device.len() {
             continue;
         }
@@ -153,6 +160,7 @@ pub fn scan(device: &dyn BlockDevice) -> Result<DriveScan> {
         },
         visible_length: visible,
         has_security_sector: security,
+        bad_storage,
         partitions: found,
     })
 }
@@ -184,6 +192,7 @@ fn scan_memory_unit(device: &dyn BlockDevice) -> Result<Option<DriveScan>> {
         kind: DriveKind::MemoryUnit,
         visible_length: length,
         has_security_sector: false,
+        bad_storage: false,
         partitions,
     }))
 }
@@ -213,6 +222,7 @@ fn scan_usb(device: &dyn BlockDevice) -> Result<Option<DriveScan>> {
         kind: DriveKind::UsbDrive,
         visible_length: length,
         has_security_sector: false,
+        bad_storage: false,
         partitions,
     }))
 }
@@ -243,16 +253,37 @@ fn scan_devkit(device: &dyn BlockDevice, only_if_a_volume_is_there: bool) -> Res
         kind: DriveKind::Devkit,
         visible_length: device.len() / 512 * 512,
         has_security_sector: false,
+        bad_storage: false,
         partitions,
     }))
 }
+
+/// Whether writing a retail layout on this drive would write into a devkit's partitions: its
+/// header points at a volume that is there, or the drive is taken for a devkit's.
+pub fn is_devkit_drive(device: &dyn BlockDevice) -> Result<bool> {
+    let Some(header) = layout::read_devkit_header(device)? else {
+        return Ok(false);
+    };
+    for spec in &header.partitions {
+        if signature_at(device, spec.offset)?.is_some() {
+            return Ok(true);
+        }
+    }
+    Ok(scan(device)?.kind == DriveKind::Devkit)
+}
+
+/// Why a volume laid out for another size than the console's is left alone.
+const OTHER_LENGTH: &str = "it is laid out for the whole drive and not for the size the security sector \
+     declares, so a console would look for its files somewhere else";
 
 /// Opens a detected partition as a volume.
 ///
 /// Content runs to the end of the drive, and where its FAT ends depends on exactly how long
 /// it is. The console goes by the security sector's sector count, other tools might use the
 /// whole disk. Guess wrong and every cluster is read from the wrong place, so when the first
-/// guess doesn't produce a believable root directory the other one is tried.
+/// guess doesn't produce a believable root directory the other one is tried. A volume that only
+/// makes sense with the other one is opened for reading only, whatever `writable` says. One that
+/// was formatted for Bad Storage runs to the end of the drive and is read only too.
 pub fn open_partition(device: &Device, partition: &DetectedPartition, writable: bool) -> Result<FatxVolume> {
     if !partition.can_mount() {
         return Err(Error::fatx(
@@ -270,10 +301,19 @@ pub fn open_partition(device: &Device, partition: &DetectedPartition, writable: 
         return open_cache(device, partition);
     }
 
+    if partition.id() == layout::CONTENT_ID
+        && partition.offset() == layout::CONTENT_OFFSET
+        && layout::is_bad_storage(device.as_ref())?
+    {
+        let length = layout::bad_storage_content_length(device.len());
+        let slice: Device = Arc::new(SliceDevice::new(device.clone(), partition.offset(), length, false)?);
+        return FatxVolume::open_bad_storage(slice);
+    }
+
     let alternative = (device.len() - partition.offset()) / 512 * 512;
     let can_retry = partition.id() == layout::CONTENT_ID && alternative != partition.length();
     let usb_data = partition.id() == layout::CONTENT_ID && partition.offset() == layout::USB_CONTENT_OFFSET;
-    let open = |length: u64| -> Result<FatxVolume> {
+    let open = |length: u64, writable: bool| -> Result<FatxVolume> {
         let slice: Device = Arc::new(SliceDevice::new(device.clone(), partition.offset(), length, writable)?);
         if usb_data {
             FatxVolume::open_usb_data(slice, writable)
@@ -283,7 +323,7 @@ pub fn open_partition(device: &Device, partition: &DetectedPartition, writable: 
     };
 
     let mut primary_opened = false;
-    match open(partition.length()) {
+    match open(partition.length(), writable) {
         Ok(mut volume) => {
             if !can_retry || volume.root_looks_sane() {
                 return Ok(volume);
@@ -294,9 +334,10 @@ pub fn open_partition(device: &Device, partition: &DetectedPartition, writable: 
         Err(err) => return Err(err),
     }
 
-    match open(alternative) {
+    match open(alternative, false) {
         Ok(mut second) => {
             if second.root_looks_sane() {
+                second.keep_read_only(OTHER_LENGTH);
                 Ok(second)
             } else {
                 Err(Error::fatx(

@@ -49,6 +49,12 @@ pub fn format(
     } else {
         Geometry::pick_sectors_per_cluster(length)
     };
+    if !Geometry::is_valid_sectors_per_cluster(spc) {
+        return Err(Error::fatx(
+            ErrorKind::NotFatx,
+            format!("{spc} sectors per cluster doesn't make sense"),
+        ));
+    }
     let geometry = Geometry::compute(length, spc)?;
     if geometry.cluster_count as u64 > MAX_DATA_CLUSTERS {
         return Err(Error::fatx(

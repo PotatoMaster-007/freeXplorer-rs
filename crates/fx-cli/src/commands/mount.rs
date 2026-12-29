@@ -161,6 +161,9 @@ pub fn mount(args: &[String], ctx: &mut Context) -> Outcome {
         for p in &chosen {
             let mut volume = scanner::open_partition(&target.device, p, write)?;
             volume.set_shorten_names(opts.cutname);
+            if write && let Some(why) = volume.read_only_reason() {
+                say!(ctx, "note: {} is mounted read-only: {why}", p.name());
+            }
             say!(ctx, "reading {}...", p.name());
             if write {
                 let report = volume.check(false, |_| {})?;

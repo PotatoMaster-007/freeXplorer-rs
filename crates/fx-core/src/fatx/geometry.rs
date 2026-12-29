@@ -8,6 +8,12 @@ pub const MAX_DATA_CLUSTERS: u64 = 0x1000_0000;
 /// 16 bit entries below this many clusters, 32 bit from here up
 const FAT16_LIMIT: u64 = 0xFFF0;
 
+/// The biggest cluster that is ever written: 64 KB.
+const MAX_WRITTEN_SPC: u32 = 128;
+/// The biggest cluster a volume can have and still be opened: 512 KB. `fatx` formats big
+/// partitions with up to 256 KB, and XL formats are said to use 512 KB. Those are only read.
+const MAX_READABLE_SPC: u32 = 1024;
+
 /// Where everything lives inside a partition. The console works all of this out from the
 /// partition size alone, there's nothing on disk that says how big the FAT is, so the
 /// maths here has to match it exactly or every cluster ends up in the wrong place.
@@ -23,8 +29,14 @@ pub struct Geometry {
 }
 
 impl Geometry {
+    /// Whether a volume may be formatted with this cluster size.
     pub fn is_valid_sectors_per_cluster(spc: u32) -> bool {
-        (1..=128).contains(&spc) && spc.is_power_of_two()
+        (1..=MAX_WRITTEN_SPC).contains(&spc) && spc.is_power_of_two()
+    }
+
+    /// Whether a volume that has this cluster size can be read. Wider than what is written.
+    pub fn is_readable_sectors_per_cluster(spc: u32) -> bool {
+        (1..=MAX_READABLE_SPC).contains(&spc) && spc.is_power_of_two()
     }
 
     pub fn compute(partition_length: u64, sectors_per_cluster: u32) -> Result<Geometry> {
@@ -38,7 +50,7 @@ impl Geometry {
     }
 
     fn compute_as(partition_length: u64, sectors_per_cluster: u32, wide: bool) -> Result<Geometry> {
-        if !Self::is_valid_sectors_per_cluster(sectors_per_cluster) {
+        if !Self::is_readable_sectors_per_cluster(sectors_per_cluster) {
             return Err(Error::fatx(
                 ErrorKind::NotFatx,
                 format!("{sectors_per_cluster} sectors per cluster doesn't make sense"),
@@ -190,8 +202,13 @@ mod tests {
 
     #[test]
     fn rejects_nonsense_cluster_sizes() {
-        for spc in [0, 3, 129, 256] {
+        for spc in [0, 3, 129, 2048] {
             assert!(Geometry::compute(1 << 30, spc).is_err(), "{spc}");
+        }
+        // bigger than what is written, but something that can be read
+        for spc in [256, 512, 1024] {
+            assert!(Geometry::compute(1 << 30, spc).is_ok(), "{spc}");
+            assert!(!Geometry::is_valid_sectors_per_cluster(spc), "{spc}");
         }
     }
 

@@ -158,6 +158,12 @@ pub fn info(args: &[String], ctx: &mut Context) -> Outcome {
     if let Some(header) = &target.usb_header {
         say_usb(ctx, header);
     }
+    if scan.bad_storage {
+        say!(
+            ctx,
+            "  Formatted for Bad Storage: Content runs to the end of the drive, past what the security sector declares."
+        );
+    }
     say!(ctx);
 
     if a.has("find-volumes") {
@@ -314,6 +320,7 @@ fn info_json(target: &Target, scan: &DriveScan, usage: bool, find: bool) -> Resu
             ("total_bytes", state.total_bytes.into()),
             ("error", state.error.into()),
             ("read_only", state.read_only.into()),
+            ("read_only_reason", state.read_only_reason.map(str::to_string).into()),
         ])
     });
     Ok(Json::Object(vec![
@@ -329,6 +336,7 @@ fn info_json(target: &Target, scan: &DriveScan, usage: bool, find: bool) -> Resu
         ("kind", kind_code(scan.kind).into()),
         ("visible_bytes", scan.visible_length.into()),
         ("security_sector", scan.has_security_sector.into()),
+        ("bad_storage", scan.bad_storage.into()),
         ("security", security_json(security::read(target.device.as_ref())?)),
         ("usb", usb_json(target.usb_header.as_ref())),
         ("volumes_found", volumes),
@@ -391,8 +399,10 @@ struct PartitionState {
     used_bytes: Option<u64>,
     total_bytes: Option<u64>,
     error: Option<String>,
-    /// A console cache with a volume in it.
+    /// A console cache with a volume in it, or a volume that is never written.
     read_only: bool,
+    /// Why, for a volume that is never written.
+    read_only_reason: Option<&'static str>,
 }
 
 impl PartitionState {
@@ -415,7 +425,8 @@ impl PartitionState {
                     text += &format!(", {} used of {}", size::format(used), size::format(total));
                 }
                 if self.read_only {
-                    text += ", read-only (console cache)";
+                    let why = self.read_only_reason.unwrap_or("console cache");
+                    text += &format!(", read-only ({why})");
                 }
                 text
             }
@@ -439,6 +450,7 @@ fn inspect(target: &Target, p: &DetectedPartition, with_usage: bool) -> Partitio
             cluster_bytes: Some(vol.cluster_size() as u64),
             fat_bits: Some(vol.geometry().fat_entry_size as u64 * 8),
             label: vol.label()?.filter(|l| !l.is_empty()),
+            read_only_reason: vol.read_only_reason(),
             ..PartitionState::default()
         };
         if with_usage {
@@ -452,7 +464,7 @@ fn inspect(target: &Target, p: &DetectedPartition, with_usage: bool) -> Partitio
         error: Some(err.to_string()),
         ..only("damaged")
     });
-    state.read_only = p.read_only();
+    state.read_only = p.read_only() || state.read_only_reason.is_some();
     state
 }
 

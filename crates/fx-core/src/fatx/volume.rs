@@ -25,6 +25,9 @@ pub struct FatxVolume {
     pub(super) geometry: Geometry,
     pub(super) volume_id: u32,
     pub(super) read_only: bool,
+    /// Why this volume is never written, when that has to do with the volume itself and not
+    /// with how it was asked for.
+    pub(super) read_only_reason: Option<&'static str>,
     pub(super) fat: FatTable,
     pub(super) entries_per_cluster: usize,
     pub(super) nodes: Vec<Node>,
@@ -48,16 +51,26 @@ impl FatxVolume {
     }
 
     pub fn open(device: Device, writable: bool) -> Result<FatxVolume> {
-        Self::open_as(device, writable, false)
+        Self::open_as(device, writable, false, false)
+    }
+
+    /// Opens the content partition of a drive formatted for Bad Storage, for reading. Its header
+    /// says the root directory is at cluster 0, which keeps a console without the patch from
+    /// mounting it; with the patch the console takes it to be at cluster 1.
+    pub fn open_bad_storage(device: Device) -> Result<FatxVolume> {
+        let mut volume = Self::open_as(device, false, false, true)?;
+        volume
+            .keep_read_only("it was formatted for Bad Storage, and writing to one hasn't been checked on a real drive");
+        Ok(volume)
     }
 
     /// Opens the data partition of a USB drive. The console gives it a FAT of 4 byte entries
     /// whatever its size, so that is what is assumed unless the table shows 2 byte ones.
     pub fn open_usb_data(device: Device, writable: bool) -> Result<FatxVolume> {
-        Self::open_as(device, writable, true)
+        Self::open_as(device, writable, true, false)
     }
 
-    fn open_as(device: Device, writable: bool, usb_data: bool) -> Result<FatxVolume> {
+    fn open_as(device: Device, writable: bool, usb_data: bool, zero_root_is_one: bool) -> Result<FatxVolume> {
         if device.len() < HEADER_SIZE + SECTOR_SIZE {
             return Err(Error::fatx(ErrorKind::NotFatx, "too small to be a FATX partition"));
         }
@@ -78,9 +91,12 @@ impl FatxVolume {
                 u32::from_le_bytes(bytes)
             }
         };
-        let (volume_id, spc, root_cluster) = (word(4), word(8), word(12));
+        let (volume_id, spc, mut root_cluster) = (word(4), word(8), word(12));
+        if zero_root_is_one && root_cluster == 0 {
+            root_cluster = 1;
+        }
 
-        if spc > 128 || !Geometry::is_valid_sectors_per_cluster(spc) {
+        if !Geometry::is_readable_sectors_per_cluster(spc) {
             return Err(Error::fatx(
                 ErrorKind::NotFatx,
                 format!("header says {spc} sectors per cluster, that can't be right"),
@@ -108,7 +124,10 @@ impl FatxVolume {
             ));
         }
 
-        let read_only = !(writable && device.can_write());
+        // a cluster size that is never written is only read
+        let read_only_reason = (!Geometry::is_valid_sectors_per_cluster(spc))
+            .then_some("its clusters are bigger than 64 KB, and it isn't known that a console takes those");
+        let read_only = !(writable && device.can_write()) || read_only_reason.is_some();
         let mut root = Node::new("", Attributes::DIRECTORY);
         root.first_cluster = root_cluster;
         Ok(FatxVolume {
@@ -120,6 +139,7 @@ impl FatxVolume {
             geometry,
             volume_id,
             read_only,
+            read_only_reason,
             nodes: vec![root],
             dirty: HashSet::new(),
             hint: 1,
@@ -163,6 +183,17 @@ impl FatxVolume {
 
     pub fn is_read_only(&self) -> bool {
         self.read_only
+    }
+
+    /// Why the volume is never written, if it is one of those that never are.
+    pub fn read_only_reason(&self) -> Option<&'static str> {
+        self.read_only_reason
+    }
+
+    /// Stops anything from being written from here on. For a volume that was just opened.
+    pub(crate) fn keep_read_only(&mut self, why: &'static str) {
+        self.read_only = true;
+        self.read_only_reason = Some(why);
     }
 
     pub fn root(&self) -> NodeId {
@@ -264,7 +295,11 @@ impl FatxVolume {
 
     pub(super) fn require_writable(&self) -> Result<()> {
         if self.read_only {
-            return Err(Error::fatx(ErrorKind::ReadOnly, "the volume is mounted read-only"));
+            let message = match self.read_only_reason {
+                Some(why) => format!("the volume is only opened for reading: {why}"),
+                None => "the volume is mounted read-only".to_string(),
+            };
+            return Err(Error::fatx(ErrorKind::ReadOnly, message));
         }
         Ok(())
     }
