@@ -128,6 +128,9 @@ Además muestra, cuando el disco los tiene:
 En una unidad de memoria, la *System Cache* es una caché de consola (SFCX según free60), no una partición FATX: solo se trata como
 FATX, y se puede abrir, si de verdad lleva la firma `XTAF`.
 
+Algunos volúmenes solo se leen, e `info` dice por qué: el maquetado para un tamaño distinto del de la consola, el
+formateado para [Bad Storage](BAD_STORAGE.md) y el que tiene clústeres de más de 64 KB (se leen hasta 512 KB).
+
 ### `ls <destino> [partición] [ruta] [-l]` (alias `dir`)
 
 Lista una carpeta (la raíz por defecto). `-l` añade los atributos, el tamaño y la fecha de cada entrada.
@@ -150,6 +153,7 @@ Con `--fix` pregunta cada reparación, una a una, y no cambia nada a lo que no s
 | una carpeta ilegible, cuando se han rechazado las ofertas anteriores | **sacar la carpeta** del árbol (`[y/N]`), mira más abajo |
 | clústeres que no son de nadie | mover cada cadena a `lost_found` como un archivo llamado `FILE000`, `FILE001`..., o liberarlos (`[y/N]`) |
 | en un volumen de 360, una cadena que acaba en algo distinto de `0xFFFF` o `0xFFFFFFFF` | escribir la marca correcta (no pierde nada) |
+| dos entradas con el mismo nombre en una carpeta, sin distinguir mayúsculas | renombrar la segunda (`nombre~1.ext`) |
 
 Cada pregunta tiene una respuesta que no pierde nada, que es la que se ofrece (`[Y/n]`). Todo lo que podría perder algo es
 `[y/N]`: liberar clústeres, terminar una carpeta en 4096 entradas, sacar una carpeta.
@@ -303,6 +307,9 @@ lo que borraría antes de borrar nada, y se niega (sin borrar nada) si una carpe
 
 No sirve para memorias USB (formatéalas con la consola), unidades de memoria ni discos de kit de desarrollo.
 
+En un kit de desarrollo `format` se rechaza, y también Content en un disco formateado para Bad Storage: ver
+[Bad Storage](BAD_STORAGE.md).
+
 ### `new-image <archivo> --size 8G [--partition] [--label NOMBRE] [--cluster-size 16K]`
 
 Crea una imagen vacía para practicar: un disco entero organizado como el de una consola (hacen falta algo más de 5 GiB: `5G` no llega y
@@ -356,6 +363,9 @@ con su `.sha256`, el destino tiene que ser al menos tan grande como el disco del
 salvo con `--no-verify`. Una copia incompleta se rechaza salvo con `--allow-incomplete`, porque el disco que crea carece de los
 datos que no se pudieron leer. `--keep-header` deja como está el primer medio megabyte del destino (su sector de seguridad), lo
 cual solo sirve para un disco que la consola ve con el mismo tamaño que el original.
+
+En un disco sin sector de seguridad, o formateado para Bad Storage, restaura en un disco **exactamente del mismo
+tamaño**: en uno mayor no se puede leer Content, y `restore` todavía no lo comprueba. Ver [Bad Storage](BAD_STORAGE.md).
 
 ## Probar las cosas antes
 
@@ -470,7 +480,7 @@ desplazamientos en bytes. Los errores del programa siguen yendo a la salida de e
 | comando | campos |
 |---|---|
 | `list --json` | `elevated`, `scanned`, `disks[]`: `target`, `path`, `model`, `bus`, `removable`, `size_bytes`, `sector_size`, `physical_sector_size`, `system_disk`, `mounted_file_systems`, `kind`, `error` |
-| `info <destino> --json` | `target`, `sector_size`, `physical_sector_size`, `kind`, `visible_bytes`, `security_sector`, `security` (`model`, `firmware`, `serial`, `sectors`, `claimed_bytes`, `logo_hash`, `logo` (`bytes`, `png`, `matches_hash`) o `null`, `signature`), `usb` (`configured_by`, `certificate_size`, `device_id`, `data_bytes`, `read_speed_kb_s`, `write_speed_kb_s`), `volumes_found` (con `--find-volumes`), `partitions[]`: `id`, `name`, `offset`, `size_bytes`, `state`, `format`, `cluster_bytes`, `fat_bits`, `label`, `used_bytes` y `total_bytes` (con `--usage`), `error`, `read_only` |
+| `info <destino> --json` | `target`, `sector_size`, `physical_sector_size`, `kind`, `visible_bytes`, `security_sector`, `bad_storage`, `security` (`model`, `firmware`, `serial`, `sectors`, `claimed_bytes`, `logo_hash`, `logo` (`bytes`, `png`, `matches_hash`) o `null`, `signature`), `usb` (`configured_by`, `certificate_size`, `device_id`, `data_bytes`, `read_speed_kb_s`, `write_speed_kb_s`), `volumes_found` (con `--find-volumes`), `partitions[]`: `id`, `name`, `offset`, `size_bytes`, `state`, `format`, `cluster_bytes`, `fat_bits`, `label`, `used_bytes` y `total_bytes` (con `--usage`), `error`, `read_only`, `read_only_reason` |
 | `fsck <destino> --json` | `partition`, `result`, `errors`, `warnings`, `directories`, `files`, `file_bytes`, `used_clusters`, `fat_checked`, `issues[]`: `severity`, `message`; y `repair` |
 | `diff list <destino> --diff ARCHIVO --json` | `changes_file`, `partition`, `made_for`, `connected_differently`, `applied_blocks`, `total_blocks`, `changes[]`: `change`, `path`, `folder`, `size_bytes`; `changed_blocks`, `changed_bytes` |
 

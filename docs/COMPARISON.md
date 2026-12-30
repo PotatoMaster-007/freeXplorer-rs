@@ -58,7 +58,7 @@ real hardware** (marked †).
 | rule | source | this version | status |
 |---|---|---|---|
 | Big-endian `XTAF` header; FAT at `partition + 0x1000` | Velocity-Next, free60 | the same | ✅ |
-| Clusters of 4 KiB at least | free60 | formats 4 to 64 KiB; opens from 512 B | ✅ |
+| Clusters of 4 KiB at least | free60 | formats 4 to 64 KiB; opens from 512 B to 512 KiB, read only above 64 | ✅ |
 | 4-byte entries from `0xFFF0` clusters and 2-byte below | Velocity-Next, free60 | the same | ✅ |
 | **USB data partition: always 4-byte entries** | Velocity-Next | 4 bytes, unless the table shows 2-byte entries † | ✅ |
 | End of chain is only `0xFFFF` or `0xFFFFFFFF` | Velocity-Next | `fsck` reports other values as damage and fixes them; reading still accepts them so the file can be copied out † | ✅ |

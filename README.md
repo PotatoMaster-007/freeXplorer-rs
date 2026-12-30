@@ -35,6 +35,7 @@ can also show what was deleted (`mount --deleted`, or *Show deleted files* in *M
 |---|---|
 | [docs/GUI.md](docs/GUI.md) | the window: what every button does, with the command each one corresponds to |
 | [docs/CLI.md](docs/CLI.md) | the command line: every command and option explained, recipes, and the files it makes |
+| [docs/BAD_STORAGE.md](docs/BAD_STORAGE.md) | drives for Bad Storage and drives the console didn't authenticate |
 | [README.es.md](README.es.md) and `docs/es/` | all of this in Spanish |
 | [docs/BUILDING.md](docs/BUILDING.md) | what you need, how to build, install, run without root on Linux, check your build, GitHub Actions and troubleshooting |
 | [docs/COMPARISON.md](docs/COMPARISON.md) and [docs/es/COMPARATIVA.md](docs/es/COMPARATIVA.md) | whether it meets the standards, and comparison with Velocity-Next, free60, FATXplorer, FATX and the original, in English and Spanish |

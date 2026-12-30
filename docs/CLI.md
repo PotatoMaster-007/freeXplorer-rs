@@ -127,6 +127,9 @@ It also shows, when the drive has them:
 On a memory unit, the *System Cache* is a console cache (SFCX in free60), not a FATX partition: it is only treated as FATX, and
 can be opened, when it really has the `XTAF` signature.
 
+Some volumes are only ever read, and `info` says why: one laid out for another size than the console's, one formatted
+for [Bad Storage](BAD_STORAGE.md), and one with clusters over 64 KB (up to 512 KB can be read).
+
 ### `ls <target> [partition] [path] [-l]` (alias `dir`)
 
 Lists a folder (the root by default). `-l` adds the attributes, size and date of each entry.
@@ -148,6 +151,7 @@ With `--fix` it asks about every repair, one at a time, and changes nothing that
 | the same folder, with more than 4096 entries, which is as many as a console reads | end it after the first 4096 (`[y/N]`) |
 | an unreadable folder, when the offers above are turned down | **take the folder out** of the tree (`[y/N]`), see below |
 | clusters that belong to nothing | move each chain into `lost_found` as a file called `FILE000`, `FILE001`..., or release them (`[y/N]`) |
+| two entries with the same name in a folder, without regard to case | rename the second one (`name~1.ext`) |
 | on a 360 volume, a chain that ends in something other than `0xFFFF` or `0xFFFFFFFF` | write the proper mark (loses nothing) |
 
 Each question has an answer that loses nothing, which is the one offered (`[Y/n]`). Anything that could lose
@@ -298,7 +302,8 @@ above it.
 - `--no` (or `-n`) answers that question with no beforehand: the plan is shown, nothing is asked or written, and the exit
   code is that of a refusal (1). It can't go with `--yes` or `--confirm`.
 
-Not for USB sticks (format those with the console), memory units or devkit drives.
+Not for USB sticks (format those with the console), memory units or devkit drives. On a devkit drive it is refused, and
+so is Content on a drive formatted for Bad Storage: see [Bad Storage](BAD_STORAGE.md).
 
 ### `new-image <file> --size 8G [--partition] [--label NAME] [--cluster-size 16K]`
 
@@ -352,6 +357,9 @@ than marking everything left as bad.
 afterwards unless `--no-verify`. An incomplete backup is refused unless `--allow-incomplete`, because the drive it
 makes is missing the data that couldn't be read. `--keep-header` leaves the target's own first 512 KB (its security
 sector) as it is, which is only for a drive the console sees at the same size as the original.
+
+On a drive with no security sector, or formatted for Bad Storage, restore onto a drive of **exactly the same size**:
+Content can't be read on a bigger one, and `restore` doesn't check it yet. See [Bad Storage](BAD_STORAGE.md).
 
 ## Trying things out first
 
@@ -467,7 +475,7 @@ left, and still writes the document).
 | command | fields |
 |---|---|
 | `list --json` | `elevated`, `scanned`, `disks[]`: `target`, `path`, `model`, `bus`, `removable`, `size_bytes`, `sector_size`, `physical_sector_size`, `system_disk`, `mounted_file_systems`, `kind`, `error` |
-| `info <target> --json` | `target`, `sector_size`, `physical_sector_size`, `kind`, `visible_bytes`, `security_sector`, `security` (`model`, `firmware`, `serial`, `sectors`, `claimed_bytes`, `logo_hash`, `logo` (`bytes`, `png`, `matches_hash`) or `null`, `signature`), `usb` (`configured_by`, `certificate_size`, `device_id`, `data_bytes`, `read_speed_kb_s`, `write_speed_kb_s`), `volumes_found` (with `--find-volumes`), `partitions[]`: `id`, `name`, `offset`, `size_bytes`, `state`, `format`, `cluster_bytes`, `fat_bits`, `label`, `used_bytes` and `total_bytes` (with `--usage`), `error`, `read_only` |
+| `info <target> --json` | `target`, `sector_size`, `physical_sector_size`, `kind`, `visible_bytes`, `security_sector`, `bad_storage`, `security` (`model`, `firmware`, `serial`, `sectors`, `claimed_bytes`, `logo_hash`, `logo` (`bytes`, `png`, `matches_hash`) or `null`, `signature`), `usb` (`configured_by`, `certificate_size`, `device_id`, `data_bytes`, `read_speed_kb_s`, `write_speed_kb_s`), `volumes_found` (with `--find-volumes`), `partitions[]`: `id`, `name`, `offset`, `size_bytes`, `state`, `format`, `cluster_bytes`, `fat_bits`, `label`, `used_bytes` and `total_bytes` (with `--usage`), `error`, `read_only`, `read_only_reason` |
 | `fsck <target> --json` | `partition`, `result`, `errors`, `warnings`, `directories`, `files`, `file_bytes`, `used_clusters`, `fat_checked`, `issues[]`: `severity`, `message`; and `repair` |
 | `diff list <target> --diff FILE --json` | `changes_file`, `partition`, `made_for`, `connected_differently`, `applied_blocks`, `total_blocks`, `changes[]`: `change`, `path`, `folder`, `size_bytes`; `changed_blocks`, `changed_bytes` |
 

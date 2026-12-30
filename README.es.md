@@ -35,6 +35,7 @@ En un montaje de solo lectura también se pueden ver los borrados (`mount --dele
 |---|---|
 | [docs/es/GUI.md](docs/es/GUI.md) | la ventana: qué hace cada botón, con el comando al que corresponde |
 | [docs/es/CLI.md](docs/es/CLI.md) | la línea de comandos: cada comando y opción explicados, recetas y los archivos que crea |
+| [docs/es/BAD_STORAGE.md](docs/es/BAD_STORAGE.md) | discos para Bad Storage y discos que la consola no ha autenticado |
 | [docs/es/COMPILAR.md](docs/es/COMPILAR.md) | qué necesitas, cómo compilar, instalar, usar sin root en Linux, comprobar tu compilación, GitHub Actions y resolver problemas |
 | [docs/COMPARISON.md](docs/COMPARISON.md) y [docs/es/COMPARATIVA.md](docs/es/COMPARATIVA.md) | si cumple los estándares y comparación con Velocity-Next, free60, FATXplorer, FATX y el original, en inglés y español |
 | [docs/GITHUB.md](docs/GITHUB.md) y [docs/es/GITHUB.md](docs/es/GITHUB.md) | cómo trabajar con el fork, activar Actions, sincronizar upstream y publicar releases |

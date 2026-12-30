@@ -15,6 +15,9 @@ Esta copia incorpora correcciones y mejoras al código fuente. No significa que 
 - **`fsck`:** avisa de dos entradas con el mismo nombre en una carpeta y `--fix` propone renombrar la segunda.
 - **Clústeres grandes:** se leen volúmenes de hasta 512 KiB por clúster. Se sigue formateando con 64 KiB como máximo.
 - `info --json` añade `bad_storage` y `read_only_reason`.
+- **Documentación:** nueva página `docs/es/BAD_STORAGE.md` y las guías al día.
+- **Pendiente:** `restore` no comprueba que la geometría del destino sea la de la copia, y un volumen con un solo tamaño
+  posible se abre para escribir aunque su directorio raíz no cuadre.
 - **Quitado:** `format --content-size` y «Limit Content to (GB)» en la ventana. El disco no guarda la longitud de
   `content`, así que un volumen más corto se abría con otra geometría. En la biblioteca desaparece
   `HddFormatOptions::content_length`. Un disco ya formateado así conviene copiarlo y volver a formatearlo.

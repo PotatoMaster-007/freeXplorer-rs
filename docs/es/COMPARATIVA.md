@@ -60,7 +60,7 @@ real** (marcados con †).
 | regla | fuente | esta versión | estado |
 |---|---|---|---|
 | Cabecera `XTAF` en *big-endian*; FAT en `partición + 0x1000` | Velocity-Next, free60 | igual | ✅ |
-| Clústeres de 4 KiB como mínimo | free60 | formatea de 4 a 64 KiB; al abrir admite desde 512 B | ✅ |
+| Clústeres de 4 KiB como mínimo | free60 | formatea de 4 a 64 KiB; al abrir admite de 512 B a 512 KiB, solo lectura por encima de 64 | ✅ |
 | Entradas de 4 bytes desde `0xFFF0` clústeres y de 2 por debajo | Velocity-Next, free60 | igual | ✅ |
 | **Partición de datos de una USB: entradas de 4 bytes siempre** | Velocity-Next | 4 bytes, salvo que la tabla muestre entradas de 2 † | ✅ |
 | Fin de cadena solo `0xFFFF` o `0xFFFFFFFF` | Velocity-Next | `fsck` marca los demás como daño y los corrige; al leer aún los acepta para poder sacar el archivo † | ✅ |
