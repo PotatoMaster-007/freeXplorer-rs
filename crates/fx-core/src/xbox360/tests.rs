@@ -1085,3 +1085,96 @@ fn a_volume_laid_out_for_the_whole_drive_is_only_read() {
     let refused = volume.create_directory(root, "Nueva").unwrap_err();
     assert!(refused.to_string().contains("security sector"), "{refused}");
 }
+
+// ---- a drive seen with another size than it was formatted for ----
+
+/// Content with a folder and a file of `bytes` in it, on whatever `device` is.
+fn fill_content(device: &Device, bytes: usize) {
+    formatter::format(device, &["content"], &HddFormatOptions::default(), |_, _| {}).unwrap();
+    let scan = scanner::scan(device.as_ref()).unwrap();
+    let content = scan.partitions.iter().find(|p| p.id() == "content").unwrap();
+    let mut volume = scanner::open_partition(device, content, true).unwrap();
+    let root = volume.root();
+    volume.create_directory(root, "Content").unwrap();
+    let file = volume.create_file(root, "save.bin").unwrap();
+    volume.write(file, 0, &vec![0x5A; bytes]).unwrap();
+    volume.close().unwrap();
+}
+
+fn content_of(device: &Device) -> crate::fatx::FatxVolume {
+    let scan = scanner::scan(device.as_ref()).unwrap();
+    let content = scan.partitions.iter().find(|p| p.id() == "content").unwrap();
+    scanner::open_partition(device, content, true).unwrap()
+}
+
+#[test]
+fn a_volume_formatted_for_a_shorter_drive_is_not_written_to() {
+    // whatever lands where the root is now expected: zeros, or the middle of a file
+    for bytes in [10, 4 << 20] {
+        let (memory, device) = drive(16 * GIB);
+        claim(&memory, 8 * GIB);
+        fill_content(&device, bytes);
+        assert!(!content_of(&device).is_read_only());
+
+        // the security sector goes and the volume is now taken to run to the end of the drive
+        memory.write_at(layout::SECURITY_SECTOR_OFFSET, &[0; 0x200]).unwrap();
+        let mut volume = content_of(&device);
+        assert!(volume.is_read_only(), "{bytes}");
+        assert!(volume.read_only_reason().unwrap().contains("another size"));
+        let root = volume.root();
+        assert!(volume.create_directory(root, "Nueva").is_err());
+    }
+}
+
+#[test]
+fn an_odd_root_with_nothing_to_lose_or_something_to_repair_is_left_writable() {
+    let (memory, device) = drive(16 * GIB);
+    formatter::format(&device, &["content"], &HddFormatOptions::default(), |_, _| {}).unwrap();
+    let root_at = {
+        let volume = content_of(&device);
+        layout::CONTENT_OFFSET + volume.geometry().cluster_offset(1)
+    };
+    // a blank drive whose root was never filled in
+    memory.write_at(root_at, &[0; 0x4000]).unwrap();
+    assert!(!content_of(&device).is_read_only());
+
+    // one broken entry among good ones is a job for fsck, which needs to write
+    fill_content(&device, 10);
+    memory.write_at(root_at, &[0x99]).unwrap();
+    assert!(!content_of(&device).is_read_only());
+}
+
+#[test]
+fn restore_is_refused_when_it_would_move_where_files_start() {
+    let restore = |image: &Device, length: u64| scanner::restore_problem(image, None, length).unwrap();
+
+    // no security sector: the size of the drive is the size of Content
+    let (_, device) = drive(8 * GIB);
+    fill_content(&device, 10);
+    assert_eq!(restore(&device, 8 * GIB), None);
+    assert_eq!(restore(&device, 8 * GIB + 0x4000), None); // the table stays as long as it was
+    assert!(restore(&device, 16 * GIB).unwrap().contains("Content"));
+
+    // with one, it is what the sector declares wherever it is restored to
+    let (memory, device) = drive(16 * GIB);
+    claim(&memory, 8 * GIB);
+    fill_content(&device, 10);
+    assert_eq!(restore(&device, 64 * GIB), None);
+
+    // Bad Storage runs to the end of the drive whatever the sector says
+    let (_, device) = bad_storage_drive();
+    assert_eq!(restore(&device, 16 * GIB), None);
+    assert!(restore(&device, 32 * GIB).is_some());
+
+    // a drive that keeps its own security sector, one that declares less than the original had
+    let (memory, image) = drive(16 * GIB);
+    claim(&memory, 16 * GIB);
+    fill_content(&image, 10);
+    let (other, target) = drive(16 * GIB);
+    claim(&other, 8 * GIB);
+    assert!(
+        scanner::restore_problem(&image, Some(&target), 16 * GIB)
+            .unwrap()
+            .is_some()
+    );
+}

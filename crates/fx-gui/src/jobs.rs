@@ -1313,6 +1313,14 @@ pub fn restore(r: &Reporter, request: RestoreRequest, loaded_key: Option<String>
                 return Err(problem);
             }
         }
+        // where a volume's files start can depend on how big the drive is
+        let image: Device = Arc::new(FileDevice::open(&request.backup, false).map_err(describe)?);
+        if request.keep_header || image.len() != target.len() {
+            let kept = request.keep_header.then_some(&target);
+            if let Some(problem) = scanner::restore_problem(&image, kept, target.len()).map_err(describe)? {
+                return Err(problem);
+            }
+        }
         let options = RestoreOptions {
             verify: request.verify,
             skip_first_bytes: if request.keep_header {

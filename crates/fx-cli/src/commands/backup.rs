@@ -6,10 +6,10 @@ use std::time::{Duration, Instant};
 
 use fx_core::Error;
 use fx_core::backup::{self, BackupOptions, RestoreOptions};
-use fx_core::device::FileDevice;
+use fx_core::device::{Device, FileDevice};
 use fx_core::rescue::{self, Phase, RescueOptions};
 use fx_core::size;
-use fx_core::xbox360::security;
+use fx_core::xbox360::{scanner, security};
 use fx_platform::KeepAwake;
 
 use super::{ConsoleProgress, confirm};
@@ -192,6 +192,14 @@ fn restore_into(
     if keep {
         let image = FileDevice::open(file, false)?;
         if let Some(problem) = security::keep_problem_for(&image, target.device.as_ref())? {
+            return Err(CliError::Usage(problem));
+        }
+    }
+
+    // the same size and the whole image gives the same drive, anything else is looked at
+    if keep || length != target_length {
+        let image: Device = Arc::new(FileDevice::open(file, false)?);
+        if let Some(problem) = scanner::restore_problem(&image, keep.then_some(&target.device), target_length)? {
             return Err(CliError::Usage(problem));
         }
     }

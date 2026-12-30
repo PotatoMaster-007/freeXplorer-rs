@@ -1,9 +1,11 @@
+use std::io;
 use std::sync::Arc;
 
 use super::layout::{self, PartitionFileSystem, PartitionSpec};
-use crate::device::{BlockDevice, Device, SliceDevice};
+use super::security;
+use crate::device::{BlockDevice, Device, SliceDevice, read_vec};
 use crate::error::{Error, ErrorKind, Result};
-use crate::fatx::{FatxVolume, Flavor, geometry::HEADER_SIZE};
+use crate::fatx::{FatxVolume, Flavor, Geometry, geometry::HEADER_SIZE};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DriveKind {
@@ -276,6 +278,9 @@ pub fn is_devkit_drive(device: &dyn BlockDevice) -> Result<bool> {
 const OTHER_LENGTH: &str = "it is laid out for the whole drive and not for the size the security sector \
      declares, so a console would look for its files somewhere else";
 
+const OUT_OF_PLACE: &str = "its root directory doesn't read as one and yet the allocation table has files \
+     in use: most likely it was formatted for another size than the drive is seen with now";
+
 /// Opens a detected partition as a volume.
 ///
 /// Content runs to the end of the drive, and where its FAT ends depends on exactly how long
@@ -283,8 +288,18 @@ const OTHER_LENGTH: &str = "it is laid out for the whole drive and not for the s
 /// whole disk. Guess wrong and every cluster is read from the wrong place, so when the first
 /// guess doesn't produce a believable root directory the other one is tried. A volume that only
 /// makes sense with the other one is opened for reading only, whatever `writable` says. One that
-/// was formatted for Bad Storage runs to the end of the drive and is read only too.
+/// was formatted for Bad Storage runs to the end of the drive and is read only too. So is one
+/// whose root directory is out of place, see `FatxVolume::root_is_out_of_place`.
 pub fn open_partition(device: &Device, partition: &DetectedPartition, writable: bool) -> Result<FatxVolume> {
+    let mut volume = open_as_laid_out(device, partition, writable)?;
+    // a root that can't even be read is left for whoever lists it to report
+    if !partition.read_only() && volume.read_only_reason().is_none() && volume.root_is_out_of_place().unwrap_or(false) {
+        volume.keep_read_only(OUT_OF_PLACE);
+    }
+    Ok(volume)
+}
+
+fn open_as_laid_out(device: &Device, partition: &DetectedPartition, writable: bool) -> Result<FatxVolume> {
     if !partition.can_mount() {
         return Err(Error::fatx(
             ErrorKind::NotFatx,
@@ -435,4 +450,108 @@ fn signature_at(device: &dyn BlockDevice, offset: u64) -> Result<Option<Flavor>>
     let mut sig = [0u8; 4];
     device.read_at(offset, &mut sig)?;
     Ok(Flavor::from_signature(&sig))
+}
+/// What a drive holds once an image is restored onto it, without writing anything.
+struct Restored {
+    image: Device,
+    /// The drive itself, when its security sector stays.
+    kept_header: Option<Device>,
+    length: u64,
+}
+
+impl BlockDevice for Restored {
+    fn name(&self) -> &str {
+        self.image.name()
+    }
+
+    fn len(&self) -> u64 {
+        self.length
+    }
+
+    fn can_write(&self) -> bool {
+        false
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<()> {
+        let end = offset.saturating_add(buf.len() as u64);
+        if end > self.length {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        // the kept header, then the image, then whatever the drive had, which counts as nothing
+        buf.fill(0);
+        let mut from = offset;
+        if let Some(drive) = &self.kept_header
+            && offset < security::HEADER_LENGTH
+        {
+            from = end.min(security::HEADER_LENGTH);
+            drive.read_at(offset, &mut buf[..(from - offset) as usize])?;
+        }
+        let to = end.min(self.image.len());
+        if from < to {
+            self.image
+                .read_at(from, &mut buf[(from - offset) as usize..(to - offset) as usize])?;
+        }
+        Ok(())
+    }
+
+    fn write_at(&self, _: u64, _: &[u8]) -> io::Result<()> {
+        Err(io::ErrorKind::PermissionDenied.into())
+    }
+
+    fn flush(&self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Where the files of a volume start and how wide its table entries are.
+type Placement = (u64, u32);
+
+/// The placement of a partition's volume as the console works it out, from how long the partition
+/// is, and as it is opened here, which can differ. Nothing if there is no volume in it.
+fn placement(device: &Device, partition: &DetectedPartition) -> Option<(Option<Placement>, Option<Placement>)> {
+    let of = |g: &Geometry| (g.data_offset, g.fat_entry_size);
+    let header = read_vec(device.as_ref(), partition.offset(), 16).ok()?;
+    let spc: [u8; 4] = header[8..12].try_into().ok()?;
+    let spc = match &header[..4] {
+        b"XTAF" => u32::from_be_bytes(spc),
+        b"FATX" => u32::from_le_bytes(spc),
+        _ => return None,
+    };
+    let console = Geometry::compute(partition.length(), spc).ok().map(|g| of(&g));
+    let opened = open_as_laid_out(device, partition, false)
+        .ok()
+        .map(|volume| of(volume.geometry()));
+    Some((console, opened))
+}
+
+/// Why a volume of `image` couldn't be read any more once restored onto a drive of `length` bytes,
+/// or nothing if all of them would. Where a volume's files start follows from how long its
+/// partition is, and on a drive with no security sector, or one formatted for Bad Storage, that
+/// follows from how big the drive is. `kept_header` is the drive, when it keeps its security sector.
+pub fn restore_problem(image: &Device, kept_header: Option<&Device>, length: u64) -> Result<Option<String>> {
+    let restored: Device = Arc::new(Restored {
+        image: image.clone(),
+        kept_header: kept_header.cloned(),
+        length,
+    });
+    let after = scan(restored.as_ref())?;
+    for before in scan(image.as_ref())?.partitions.iter().filter(|p| !p.read_only()) {
+        let Some(was) = placement(image, before) else {
+            continue;
+        };
+        let is = after
+            .partitions
+            .iter()
+            .find(|p| p.id() == before.id())
+            .and_then(|p| placement(&restored, p));
+        if is != Some(was) {
+            return Ok(Some(format!(
+                "{} couldn't be read on a drive of this size: where its files start is worked out from how long \
+                 the partition is, and here it would come out differently. Restore to a drive of exactly the same \
+                 size as the original",
+                before.name()
+            )));
+        }
+    }
+    Ok(None)
 }

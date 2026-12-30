@@ -137,24 +137,66 @@ impl FatxVolume {
         }
         for i in 0..self.entries_per_cluster {
             let e = &buffer[i * 64..(i + 1) * 64];
-            let len = e[0];
-            match len {
+            match e[0] {
                 0xFF => return true,  // blank, or the end of the entries
                 0x00 => return i > 0, // zeros right at the start is what a misplaced read looks like
                 0xE5 => continue,
                 _ => {}
             }
-            if len as usize > name::MAX_LENGTH {
-                return false;
-            }
-            if e[2..2 + len as usize].iter().any(|&b| !(0x20..=0x7E).contains(&b)) {
-                return false;
-            }
-            if self.read_u32(&e[0x2C..]) > self.geometry.cluster_count {
+            if !self.is_plausible_entry(e) {
                 return false;
             }
         }
         true
+    }
+
+    /// Whether 64 bytes read as the entry of something that is there.
+    fn is_plausible_entry(&self, e: &[u8]) -> bool {
+        let len = e[0] as usize;
+        (1..=name::MAX_LENGTH).contains(&len)
+            && e[2..2 + len].iter().all(|b| (0x20..=0x7E).contains(b))
+            && self.read_u32(&e[0x2C..]) <= self.geometry.cluster_count
+    }
+
+    /// Whether the root directory holds nothing that reads as one while the allocation table says
+    /// there are files. A volume seen with another length than it was formatted for looks like
+    /// this: its root is read from where there are zeros or file data. So does a volume formatted
+    /// with its root in the wrong place that has been used since.
+    ///
+    /// One entry that reads well is enough to say no, so a damaged root can still be repaired. A
+    /// blank volume says no too, whatever its root holds: there is nothing on it to lose.
+    pub(crate) fn root_is_out_of_place(&mut self) -> Result<bool> {
+        let root_cluster = self.nodes[self.root.0].first_cluster;
+        let mut buffer = vec![0u8; self.geometry.cluster_size as usize];
+        self.device
+            .read_at(self.geometry.cluster_offset(root_cluster), &mut buffer)?;
+
+        let mut garbage = false;
+        for (i, e) in buffer.chunks_exact(64).enumerate() {
+            match e[0] {
+                0xFF => break,
+                0x00 => {
+                    garbage |= i == 0;
+                    break;
+                }
+                0xE5 => {}
+                _ if self.is_plausible_entry(e) => return Ok(false),
+                _ => garbage = true,
+            }
+        }
+        if !garbage {
+            return Ok(false);
+        }
+
+        // is anything in use besides the root itself?
+        let last = self.geometry.cluster_count;
+        let (mut cluster, mut chain) = (root_cluster, 0u64);
+        while (1..=last).contains(&cluster) && chain < MAX_ENTRIES_PER_DIRECTORY as u64 {
+            chain += 1;
+            cluster = self.fat.get(cluster)?;
+        }
+        let used = last as u64 - self.fat.count_free(last, |_| {})?;
+        Ok(used > chain)
     }
 
     /// Whether the root directory starts with an entry, deleted or not. A volume opened with the

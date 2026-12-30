@@ -129,7 +129,8 @@ En una unidad de memoria, la *System Cache* es una caché de consola (SFCX segú
 FATX, y se puede abrir, si de verdad lleva la firma `XTAF`.
 
 Algunos volúmenes solo se leen, e `info` dice por qué: el maquetado para un tamaño distinto del de la consola, el
-formateado para [Bad Storage](BAD_STORAGE.md) y el que tiene clústeres de más de 64 KB (se leen hasta 512 KB).
+formateado para [Bad Storage](BAD_STORAGE.md), el que tiene clústeres de más de 64 KB (se leen hasta 512 KB) y aquel
+cuyo directorio raíz no se lee como tal mientras la tabla tiene archivos en uso.
 
 ### `ls <destino> [partición] [ruta] [-l]` (alias `dir`)
 
@@ -364,8 +365,9 @@ salvo con `--no-verify`. Una copia incompleta se rechaza salvo con `--allow-inco
 datos que no se pudieron leer. `--keep-header` deja como está el primer medio megabyte del destino (su sector de seguridad), lo
 cual solo sirve para un disco que la consola ve con el mismo tamaño que el original.
 
-En un disco sin sector de seguridad, o formateado para Bad Storage, restaura en un disco **exactamente del mismo
-tamaño**: en uno mayor no se puede leer Content, y `restore` todavía no lo comprueba. Ver [Bad Storage](BAD_STORAGE.md).
+`restore` rechaza además, antes de escribir nada, un destino en el que los archivos de un volumen empezarían en otro
+sitio, que es lo que pasa con un disco mayor cuando no hay sector de seguridad o está formateado para Bad Storage. Ver
+[Bad Storage](BAD_STORAGE.md).
 
 ## Probar las cosas antes
 

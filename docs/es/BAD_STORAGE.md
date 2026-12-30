@@ -31,10 +31,14 @@ antiguo ilegible hasta que se formatee de nuevo:
 
 - quitar o cambiar el sector de seguridad;
 - copiar o restaurar una copia en un disco de otro tamaño, cuando no hay sector de seguridad o el disco está formateado
-  para Bad Storage. `restore` todavía no lo comprueba: **usa un disco exactamente del mismo tamaño.**
+  para Bad Storage. `restore` rechaza, antes de escribir nada, un destino en el que los archivos de un volumen
+  empezarían en otro sitio.
 
-Un volumen leído con el tamaño equivocado puede parecer vacío, con miles de clústeres sin dueño. No escribas en él ni
-le pases `fsck --fix`.
+Un volumen leído con el tamaño equivocado puede parecer vacío, con miles de clústeres sin dueño. Cuando su directorio
+raíz no se lee como tal y la tabla tiene archivos en uso, se abre solo en lectura, para que ni las escrituras ni
+`fsck --fix` lo empeoren. Es una heurística: puede escapársele un volumen cuya raíz por casualidad se lea como
+directorio, y también bloquea uno con la raíz dañada de verdad y sin ninguna entrada legible. Copia lo que puedas con
+`recover`.
 
 ## Formatear un disco sin autenticar
 

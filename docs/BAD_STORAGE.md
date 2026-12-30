@@ -30,10 +30,13 @@ unreadable until it is formatted again:
 
 - removing or replacing the security sector;
 - copying or restoring a backup onto a drive of another size, when there is no security sector or the drive is
-  formatted for Bad Storage. `restore` doesn't check this yet: **use a drive of exactly the same size.**
+  formatted for Bad Storage. `restore` refuses, before writing anything, a target on which the files of a volume would
+  start somewhere else.
 
-A volume read with the wrong size may look empty, with thousands of clusters that belong to nothing. Don't write to it
-and don't run `fsck --fix` on it.
+A volume read with the wrong size may look empty, with thousands of clusters that belong to nothing. When its root
+directory doesn't read as one and the table has files in use, it is opened for reading only, so neither writes nor
+`fsck --fix` can make it worse. It's a heuristic: it can miss a volume whose root happens to read as a directory, and
+it also stops a volume whose root really is damaged beyond a single readable entry. Copy what you can with `recover`.
 
 ## Formatting a drive that isn't authenticated
 

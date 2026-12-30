@@ -128,7 +128,8 @@ On a memory unit, the *System Cache* is a console cache (SFCX in free60), not a 
 can be opened, when it really has the `XTAF` signature.
 
 Some volumes are only ever read, and `info` says why: one laid out for another size than the console's, one formatted
-for [Bad Storage](BAD_STORAGE.md), and one with clusters over 64 KB (up to 512 KB can be read).
+for [Bad Storage](BAD_STORAGE.md), one with clusters over 64 KB (up to 512 KB can be read), and one whose root directory
+doesn't read as one while the table has files in use.
 
 ### `ls <target> [partition] [path] [-l]` (alias `dir`)
 
@@ -358,8 +359,9 @@ afterwards unless `--no-verify`. An incomplete backup is refused unless `--allow
 makes is missing the data that couldn't be read. `--keep-header` leaves the target's own first 512 KB (its security
 sector) as it is, which is only for a drive the console sees at the same size as the original.
 
-On a drive with no security sector, or formatted for Bad Storage, restore onto a drive of **exactly the same size**:
-Content can't be read on a bigger one, and `restore` doesn't check it yet. See [Bad Storage](BAD_STORAGE.md).
+`restore` also refuses, before writing anything, a target on which the files of a volume would start somewhere else,
+which is what happens with a bigger drive when there is no security sector or it is formatted for Bad Storage. See
+[Bad Storage](BAD_STORAGE.md).
 
 ## Trying things out first
 

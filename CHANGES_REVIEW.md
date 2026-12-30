@@ -14,8 +14,10 @@ This fork's next release candidate is **1.0.0-rc.4**. Tags already published mus
 - **Big clusters:** volumes with up to 512 KiB per cluster can be read. Formatting still stops at 64 KiB.
 - `info --json` adds `bad_storage` and `read_only_reason`.
 - **Documentation:** a new page, `docs/BAD_STORAGE.md`, and the guides brought up to date.
-- **Open:** `restore` doesn't check that the target gives the same geometry as the backup, and a volume with only one
-  possible length is opened for writing even when its root directory doesn't fit it.
+- **`restore`:** refuses, before writing, a target on which the files of a volume would start somewhere else (a bigger
+  drive with no security sector, or for Bad Storage). There is no option to force it.
+- **Root out of place:** a volume whose root directory doesn't read as one while its table has files in use is opened
+  for reading only. It is a heuristic, and it also covers a damaged root with not one readable entry.
 - **Removed:** `format --content-size` and “Limit Content to (GB)” in the window. The drive doesn't record the length
   of the content partition, so a shorter volume was opened with another geometry. `HddFormatOptions::content_length`
   is gone from the library. A drive formatted that way should be copied off and formatted again.
