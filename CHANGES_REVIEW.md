@@ -2,9 +2,9 @@
 
 **English** · [Español](CHANGES_REVIEW.es.md)
 
-This fork's next release candidate is **1.0.0-rc.3**. Tags already published must remain unchanged; this revision therefore uses a new candidate number. This copy includes source-code fixes and improvements. It does not certify the program for every physical drive: no Xbox 360 disk was tested as part of this review. The project reports that, on Linux with Rust 1.100, `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --workspace` all passed. Rust 1.95 is the declared minimum because egui 0.37 requires it.
+This fork's next release candidate is **1.0.0-rc.4**. Tags already published must remain unchanged; this revision therefore uses a new candidate number. This copy includes source-code fixes and improvements. It does not certify the program for every physical drive: no Xbox 360 disk was tested as part of this review. The project reports that, on Linux with Rust 1.100, `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --workspace` all passed. Rust 1.95 is the declared minimum because egui 0.37 requires it.
 
-## Changes of December 29, 2026
+## Changes in 1.0.0-rc.4 (December 29, 2026)
 
 - **Bad Storage:** a drive formatted for Bad Storage (`BSTORAGE` marker at content + 0x858, root cluster 0) is now read over
   its whole length. It is opened for reading only and `format` refuses its content partition.
@@ -13,8 +13,11 @@ This fork's next release candidate is **1.0.0-rc.3**. Tags already published mus
 - **`fsck`:** reports two entries with the same name in a folder, and `--fix` offers to rename the second one.
 - **Big clusters:** volumes with up to 512 KiB per cluster can be read. Formatting still stops at 64 KiB.
 - `info --json` adds `bad_storage` and `read_only_reason`.
-- **Open:** `format --content-size` makes a volume that is later opened with another geometry (inherited from upstream).
-- **Not tested:** Windows, macOS or any real drive. The tests use simulated images.
+- **Removed:** `format --content-size` and “Limit Content to (GB)” in the window. The drive doesn't record the length
+  of the content partition, so a shorter volume was opened with another geometry. `HddFormatOptions::content_length`
+  is gone from the library. A drive formatted that way should be copied off and formatted again.
+- **Checked** on Linux with Rust 1.97: `fmt`, `clippy` and the tests. **Not tested:** Windows, macOS or any real
+  drive. The tests use simulated images.
 
 ## Merge of December 28, 2026
 

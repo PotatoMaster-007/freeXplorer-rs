@@ -2,11 +2,11 @@
 
 [English](CHANGES_REVIEW.md) · **Español**
 
-Esta revisión prepara la siguiente candidata del fork, **1.0.0-rc.3**. Las etiquetas ya publicadas deben permanecer intactas; por eso esta integración utiliza un número de candidata nuevo.
+Esta revisión prepara la siguiente candidata del fork, **1.0.0-rc.4**. Las etiquetas ya publicadas deben permanecer intactas; por eso esta integración utiliza un número de candidata nuevo.
 
 Esta copia incorpora correcciones y mejoras al código fuente. No significa que se haya certificado el programa para todas las unidades físicas: nada se probó con un disco Xbox 360 real. Sí se ejecutaron, con Rust 1.100 en Linux, `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` y `cargo test --workspace`, y las tres pasan. Está declarado Rust 1.95 como versión mínima porque lo exige egui 0.37.
 
-## Cambios del 29 de diciembre de 2026
+## Cambios de 1.0.0-rc.4 (29 de diciembre de 2026)
 
 - **Bad Storage:** un disco formateado para Bad Storage (marca `BSTORAGE` en `content` + 0x858, clúster raíz 0) ahora se lee
   con el tamaño completo. Se abre solo en lectura y `format` rechaza `content`.
@@ -15,8 +15,11 @@ Esta copia incorpora correcciones y mejoras al código fuente. No significa que 
 - **`fsck`:** avisa de dos entradas con el mismo nombre en una carpeta y `--fix` propone renombrar la segunda.
 - **Clústeres grandes:** se leen volúmenes de hasta 512 KiB por clúster. Se sigue formateando con 64 KiB como máximo.
 - `info --json` añade `bad_storage` y `read_only_reason`.
-- **Pendiente:** `format --content-size` crea un volumen que luego se abre con otra geometría (viene del original).
-- **Sin probar:** Windows, macOS y ningún disco real. Las pruebas usan imágenes simuladas.
+- **Quitado:** `format --content-size` y «Limit Content to (GB)» en la ventana. El disco no guarda la longitud de
+  `content`, así que un volumen más corto se abría con otra geometría. En la biblioteca desaparece
+  `HddFormatOptions::content_length`. Un disco ya formateado así conviene copiarlo y volver a formatearlo.
+- **Comprobado** en Linux con Rust 1.97: `fmt`, `clippy` y las pruebas. **Sin probar:** Windows, macOS y ningún disco
+  real. Las pruebas usan imágenes simuladas.
 
 ## Unión del 28 de diciembre de 2026
 

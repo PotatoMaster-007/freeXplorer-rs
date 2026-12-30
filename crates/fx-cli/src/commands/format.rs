@@ -18,7 +18,6 @@ const VALUES: &[&str] = &[
     "partitions",
     "label",
     "cluster-size",
-    "content-size",
     "confirm",
     "compat-flavor",
     "size",
@@ -47,7 +46,6 @@ pub fn format(args: &[String], ctx: &mut Context) -> Outcome {
         "whole",
         "label",
         "cluster-size",
-        "content-size",
         "dry-run",
         "yes",
         "no",
@@ -135,7 +133,6 @@ pub fn format(args: &[String], ctx: &mut Context) -> Outcome {
         let options = HddFormatOptions {
             content_sectors_per_cluster: cluster_sectors,
             content_label: label.clone(),
-            content_length: a.get("content-size").map(parse_size).transpose()?.unwrap_or(0),
             compat_flavor: parse_flavor(a.get("compat-flavor"))?,
         };
         let plan = formatter::plan(&target.device, &ids, &options).map_err(|err| match err {

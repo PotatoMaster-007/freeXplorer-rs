@@ -165,8 +165,8 @@ particiones del disco están desmontadas:
 *Format...* borra particiones, y antes tienes que escribir el nombre del disco.
 
 - **Format the drive** borra las particiones que marques: Content y la partición de compatibilidad con Xbox 1, más las
-  particiones del sistema si el disco no las tiene. *Limit Content to (GB)* deja el resto sin usar, y se pueden elegir el
-  tamaño de clúster y la etiqueta (*Volume label*) de Content.
+  particiones del sistema si el disco no las tiene. Content llega hasta el final del disco, y se pueden elegir su tamaño de clúster
+  y su etiqueta (*Volume label*).
 - **Only the Xbox 1 Compatibility partition** la crea si el disco no la tiene, o la borra y la vuelve a crear. No se toca
   nada más.
 - **Advanced** (con cualquiera de las dos) tiene una casilla para formatear la partición de compatibilidad al estilo de

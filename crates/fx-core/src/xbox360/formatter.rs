@@ -9,8 +9,6 @@ pub struct HddFormatOptions {
     /// 0 picks a cluster size from the partition size (16K for anything under 4 TB)
     pub content_sectors_per_cluster: u32,
     pub content_label: Option<String>,
-    /// Content can be made shorter than the rest of the drive, 0 means all of it
-    pub content_length: u64,
     /// the 360 itself seems to format the compatibility partition like the others,
     /// but the original Xbox style is available in case it turns out to matter
     pub compat_flavor: Flavor,
@@ -21,7 +19,6 @@ impl Default for HddFormatOptions {
         HddFormatOptions {
             content_sectors_per_cluster: 0,
             content_label: None,
-            content_length: 0,
             compat_flavor: Flavor::Xbox360,
         }
     }
@@ -60,7 +57,7 @@ pub fn plan<S: AsRef<str>>(
         }
         seen.push(id.clone());
 
-        let mut spec = layout::find(&id, visible)
+        let spec = layout::find(&id, visible)
             .ok_or_else(|| Error::invalid(format!("there's no partition called \"{id}\"")))?;
         if !spec.is_fatx() {
             return Err(Error::invalid(format!(
@@ -76,9 +73,6 @@ pub fn plan<S: AsRef<str>>(
                 "Content was formatted for Bad Storage. Formatting it here would cut it down to the size \
                  the security sector declares and erase what is on it",
             ));
-        }
-        if is_content && options.content_length > 0 {
-            spec.length = spec.length.min(options.content_length / 512 * 512);
         }
         if spec.length < 0x100_0000 {
             return Err(Error::invalid(format!(

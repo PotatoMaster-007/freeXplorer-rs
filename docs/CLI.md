@@ -278,7 +278,7 @@ above it.
 
 ## Formatting
 
-### `format <target> (--all | --partitions a,b | --whole) [--label NAME] [--cluster-size 16K] [--content-size 100G] [--dry-run] [--yes | --no] [--confirm "disk 3"]`
+### `format <target> (--all | --partitions a,b | --whole) [--label NAME] [--cluster-size 16K] [--dry-run] [--yes | --no] [--confirm "disk 3"]`
 
 **Erases.** Lays a drive out like a console's and makes the file systems.
 
@@ -288,8 +288,9 @@ above it.
 - `--whole` makes one volume over the whole image; image files only.
 - `--cluster-size` (4K to 64K) sets the cluster size of Content, or of the volume with `--whole`; without it, 16K (more
   on partitions of several TB). `compat`, `sysext` and `sysext2` always use 16K.
-- `--label` names Content, or the volume with `--whole`. `--content-size` limits the content partition (the rest of the
-  drive stays unused) and `--dry-run` shows what would be written and writes nothing.
+- `--label` names Content, or the volume with `--whole`. `--dry-run` shows what would be written and writes nothing.
+- Content always runs to the end of what the console sees of the drive. The drive doesn't record its length, so a
+  shorter one would be read back in the wrong place.
 - `--compat-flavor xbox360|xbox1` sets how the compatibility partition is formatted: `xbox360` (default, big-endian
   `XTAF`) or `xbox1` (little-endian `FATX`, original Xbox style). Neither has been tried in a console.
 - It lists what will be erased and asks for confirmation: a disk needs its name typed (`disk 3`) or `--confirm

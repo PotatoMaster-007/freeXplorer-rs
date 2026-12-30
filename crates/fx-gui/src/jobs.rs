@@ -1172,7 +1172,6 @@ pub fn format(r: &Reporter, source: SourceRow, request: FormatRequest) {
         } else {
             let options = HddFormatOptions {
                 content_sectors_per_cluster: request.content_sectors_per_cluster,
-                content_length: request.content_length,
                 content_label: request.label.clone(),
                 compat_flavor: request.compat_flavor,
             };

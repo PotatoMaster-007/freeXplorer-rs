@@ -132,16 +132,16 @@ After creating your fork, you may change this to your fork's URL, for example `h
 
 ## 8. Publish a version and its binaries
 
-This fork uses a tag-triggered workflow. The workspace version is currently `1.0.0-rc.3`; the matching Git tag is
-`v1.0.0-rc.3`. The `v` is part of the Git tag, not the Cargo package version.
+This fork uses a tag-triggered workflow. The workspace version is currently `1.0.0-rc.4`; the matching Git tag is
+`v1.0.0-rc.4`. The `v` is part of the Git tag, not the Cargo package version.
 
 After the version changes have been merged into `main`, create and push the tag from your local clone:
 
 ```sh
 git switch main
 git pull --ff-only origin main
-git tag -a v1.0.0-rc.3 -m "freeXplorer-rs 1.0.0-rc.3"
-git push origin v1.0.0-rc.3
+git tag -a v1.0.0-rc.4 -m "freeXplorer-rs 1.0.0-rc.4"
+git push origin v1.0.0-rc.4
 ```
 
 Pushing a tag that begins with `v` starts `.github/workflows/release.yml`. It builds both programs in release mode on
@@ -160,7 +160,7 @@ Each archive includes the license, third-party notices, both README languages, d
 packaging files. Linux also includes the desktop icon; macOS includes a basic `.app` bundle for the GUI, with an icon and `Info.plist`. A `.sha256` checksum file is uploaded alongside each archive. Both Linux architectures are built on Ubuntu 24.04 (glibc 2.39) so
 that they share a consistent baseline; Linux distributions with an older glibc may not run these binaries.
 
-A tag containing a hyphen, such as `v1.0.0-rc.3`, is automatically published as a **pre-release**. A tag such as
+A tag containing a hyphen, such as `v1.0.0-rc.4`, is automatically published as a **pre-release**. A tag such as
 `v1.0.0` is published as a regular release. The workflow checks that the version in the root `Cargo.toml` matches the
 tag before building; update the workspace version, the internal path-dependency version requirements and `Cargo.lock`
 together before creating a new tag. Tags are immutable release identifiers: use a new version for another build instead

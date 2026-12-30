@@ -279,7 +279,7 @@ lo que borraría antes de borrar nada, y se niega (sin borrar nada) si una carpe
 
 ## Formatear
 
-### `format <destino> (--all | --partitions a,b | --whole) [--label NOMBRE] [--cluster-size 16K] [--content-size 100G] [--dry-run] [--yes | --no] [--confirm "disk 3"]`
+### `format <destino> (--all | --partitions a,b | --whole) [--label NOMBRE] [--cluster-size 16K] [--dry-run] [--yes | --no] [--confirm "disk 3"]`
 
 **Borra.** Organiza un disco como el de una consola y crea los sistemas de archivos.
 
@@ -290,8 +290,9 @@ lo que borraría antes de borrar nada, y se niega (sin borrar nada) si una carpe
 - `--whole` crea un volumen que ocupa toda la imagen; solo para archivos de imagen.
 - `--cluster-size` (de 4K a 64K) elige el tamaño de clúster de Content, o del volumen con `--whole`; sin él son 16K (más
   en particiones de varios TB). `compat`, `sysext` y `sysext2` usan siempre 16K.
-- `--label` pone nombre a Content, o al volumen con `--whole`. `--content-size` limita la partición Content (el resto del
-  disco queda sin usar) y `--dry-run` muestra lo que se escribiría y no escribe nada.
+- `--label` pone nombre a Content, o al volumen con `--whole`. `--dry-run` muestra lo que se escribiría y no escribe nada.
+- Content llega siempre hasta el final de lo que la consola ve del disco. El disco no guarda su longitud, así que uno
+  más corto se leería después en el sitio equivocado.
 - `--compat-flavor xbox360|xbox1` elige cómo se formatea la partición de compatibilidad: `xbox360` (por defecto, `XTAF`
   *big-endian*) o `xbox1` (`FATX` *little-endian*, al estilo de la Xbox original). Ninguna de las dos se ha probado en una
   consola.

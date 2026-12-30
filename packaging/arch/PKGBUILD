@@ -10,7 +10,7 @@
 # What is built is what is committed, not what is only in the working folder.
 
 pkgname=freexplorer-rs-git
-pkgver=1.0.0rc.3.r0.g0000000
+pkgver=1.0.0rc.4.r0.g0000000
 pkgrel=1
 pkgdesc='Browse, back up, repair and mount Xbox 360 (FATX/XTAF) drives, with a command line tool and a window'
 arch=('x86_64' 'aarch64')
@@ -47,7 +47,7 @@ pkgver() {
   local version
   version=$(awk -F'"' '/^\[workspace\.package\]/ { w = 1; next } /^\[/ { w = 0 }
     w && /^version = / { print $2; exit }' Cargo.toml)
-  # without the "-", pacman takes 1.0.0rc.3 as older than 1.0.0, which it is
+  # without the "-", pacman takes 1.0.0rc.4 as older than 1.0.0, which it is
   printf '%s.r%s.g%s' "${version//-/}" "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
 }
 

@@ -2,7 +2,7 @@
 
 [English](../COMPARISON.md) · **Español**
 
-Este documento compara esta versión (1.0.0-rc.3) con lo que se sabe del formato y de las herramientas para discos de Xbox
+Este documento compara esta versión (1.0.0-rc.4) con lo que se sabe del formato y de las herramientas para discos de Xbox
 360, y dice **si cumple esos estándares**. Cuando las fuentes no coinciden, manda la que va antes en esta lista:
 
 1. **Velocity-Next** ([proyecto](https://github.com/Mordaur/Velocity-Next) y [wiki](https://github.com/Mordaur/Velocity-Next/wiki)): aplicación en Qt, con reglas sacadas del kernel de la consola y
@@ -127,7 +127,7 @@ cambiar la frase del README que dice que no hay código de otras herramientas.
 
 ## 3. Identidad
 
-|  | Velocity-Next 0.3.2 | FATXplorer (3.0 beta / 2.5) | FATX 1.20 | freeXplorer-rs original 1.0.0 | Esta versión 1.0.0-rc.3 |
+|  | Velocity-Next 0.3.2 | FATXplorer (3.0 beta / 2.5) | FATX 1.20 | freeXplorer-rs original 1.0.0 | Esta versión 1.0.0-rc.4 |
 |---|---|---|---|---|---|
 | Autor / origen | Mordaur; continuación de Velocity | Eaton Works | Christophe Duverger (SourceForge) | AlvaroEPena (GitHub) | partiendo del original (AlvaroEPena) |
 | Lenguaje | C++20 (Qt 6) | .NET (la beta 3.0 usa .NET 10; la 2.5, .NET Framework); código no publicado | C++ (C++26, CMake 3.30) | Rust | Rust (necesita 1.95 o más) |
@@ -194,7 +194,7 @@ cambiar la frase del README que dice que no hay código de otras herramientas.
 | Solo la partición de compatibilidad Xbox 1 | ❔ | ❔ | ✅ `-p x1` | ✅ `--partitions compat` | ✅ |
 | Tamaño de clúster | ❔ | ✅ configurable (en la partición E de Xbox original, fijo en 16 KB) | ✅ `-c` (en sectores de 512 bytes; el valor por defecto en particiones pequeñas puede ser menor de 4 KiB, ver sección 8) | ✅ `--cluster-size` | ✅ `--cluster-size` (de 4 KiB a 64 KiB) |
 | Etiqueta | ❔ | ✅ nombre del dispositivo (`name.txt`) | ✅ `-l` | ✅ `--label` | ✅ `--label` |
-| Limitar el tamaño de Content | ❔ | 🟡 permite ajustar tamaños de partición (documentado sobre todo para Xbox original) | 🟡 `--size` (solo con `--offset` o con una imagen) | ✅ `--content-size` | ✅ `--content-size` |
+| Limitar el tamaño de Content | ❔ | 🟡 permite ajustar tamaños de partición (documentado sobre todo para Xbox original) | 🟡 `--size` (solo con `--offset` o con una imagen) | ✅ `--content-size` | ❌ quitado: un Content más corto se lee en el sitio equivocado |
 | Ensayo sin escribir | ❔ | ❔ | ✅ `-t` | ✅ `--dry-run` | ✅ `--dry-run` |
 | Preguntas / automático | ❔ | asistente gráfico | `-a`, `-n`, `-y` | pide escribir `disk N`; `--confirm`, `--yes` | pide escribir `disk N` o `yes`; `--confirm`, `--yes`, `--no` (`-n`) |
 | Imagen vacía para practicar | ❔ | ✅ crea y formatea un archivo (beta 15) | 🟡 formatea un archivo normal que ya exista (`--table file`); no vi un comando que lo cree | ✅ `new-image` | ✅ `new-image` |

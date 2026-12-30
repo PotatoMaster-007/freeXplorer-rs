@@ -6,7 +6,7 @@ A rewrite of [freeXplorer](https://github.com/AlvaroEPena/freeXplorer) that isn'
 
 It was written from public documentation of the file system. No code from any other tool is in it.
 
-**Next fork release candidate:** `1.0.0-rc.3`. Keep the tags already published unchanged. Once this revision is merged and passes CI, pushing `v1.0.0-rc.3` will build the next six platform/architecture bundles.
+**Next fork release candidate:** `1.0.0-rc.4`. Keep the tags already published unchanged. Once this revision is merged and passes CI, pushing `v1.0.0-rc.4` will build the next six platform/architecture bundles.
 
 ![freeXplorer-rs in light mode](screenshots/light.png)
 
@@ -46,7 +46,7 @@ can also show what was deleted (`mount --deleted`, or *Show deleted files* in *M
 
 ## GitHub Actions and releases
 
-The fork includes four workflows: `ci.yml` checks, lints (Clippy) and tests the workspace on Linux x86_64/ARM64, Windows x86_64/ARM64 and macOS Intel/Apple silicon, with a command-line smoke test on each (formatting is checked on Linux x86_64 only). `coverage.yml` runs the tests under `cargo llvm-cov` on Linux x86_64 and uploads HTML, LCOV, JSON and text reports. `fuzz.yml` runs four bounded fuzz targets: on pull requests that touch the core or the targets, weekly and on demand. `release.yml` validates the code again and builds six downloadable CLI/GUI bundles when a `v*` tag is pushed: Linux x86_64/ARM64, Windows x86_64/ARM64, and macOS Intel/Apple silicon, plus an AppImage for Linux x86_64 and ARM64. Each file has a SHA-256 file. A hyphenated tag such as `v1.0.0-rc.3` is published as a pre-release.
+The fork includes four workflows: `ci.yml` checks, lints (Clippy) and tests the workspace on Linux x86_64/ARM64, Windows x86_64/ARM64 and macOS Intel/Apple silicon, with a command-line smoke test on each (formatting is checked on Linux x86_64 only). `coverage.yml` runs the tests under `cargo llvm-cov` on Linux x86_64 and uploads HTML, LCOV, JSON and text reports. `fuzz.yml` runs four bounded fuzz targets: on pull requests that touch the core or the targets, weekly and on demand. `release.yml` validates the code again and builds six downloadable CLI/GUI bundles when a `v*` tag is pushed: Linux x86_64/ARM64, Windows x86_64/ARM64, and macOS Intel/Apple silicon, plus an AppImage for Linux x86_64 and ARM64. Each file has a SHA-256 file. A hyphenated tag such as `v1.0.0-rc.4` is published as a pre-release.
 
 Both Linux `tar.gz` bundles use Ubuntu 24.04 (glibc 2.39), so they may not run on distributions with older glibc; the AppImages are built on Ubuntu 22.04 (glibc 2.35). macOS builds are not signed or notarized; Windows binaries are not Authenticode-signed. Successful compilation does not prove that mounting or physical-drive operations work on every platform. See [docs/BUILDING.md](docs/BUILDING.md#github-actions) and [docs/GITHUB.md](docs/GITHUB.md).
 

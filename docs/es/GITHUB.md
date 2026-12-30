@@ -132,8 +132,8 @@ Después de crear tu fork, puedes cambiarla por la dirección de tu fork, por ej
 
 ## 8. Publicar una versión y sus ejecutables
 
-Este fork utiliza un workflow que se activa al subir una etiqueta. La versión actual del workspace es `1.0.0-rc.3`;
-la etiqueta de Git correspondiente es `v1.0.0-rc.3`. La `v` forma parte de la etiqueta, no de la versión de los paquetes
+Este fork utiliza un workflow que se activa al subir una etiqueta. La versión actual del workspace es `1.0.0-rc.4`;
+la etiqueta de Git correspondiente es `v1.0.0-rc.4`. La `v` forma parte de la etiqueta, no de la versión de los paquetes
 Cargo.
 
 Después de incorporar los cambios de versión a `main`, crea y sube la etiqueta desde tu clon local:
@@ -141,8 +141,8 @@ Después de incorporar los cambios de versión a `main`, crea y sube la etiqueta
 ```sh
 git switch main
 git pull --ff-only origin main
-git tag -a v1.0.0-rc.3 -m "freeXplorer-rs 1.0.0-rc.3"
-git push origin v1.0.0-rc.3
+git tag -a v1.0.0-rc.4 -m "freeXplorer-rs 1.0.0-rc.4"
+git push origin v1.0.0-rc.4
 ```
 
 Al subir una etiqueta que comience con `v`, se inicia `.github/workflows/release.yml`. Compila ambos programas en modo
@@ -163,7 +163,7 @@ con icono y `Info.plist`. Junto a cada archivo se sube otro con su suma de compr
 Linux se compilan en Ubuntu 24.04 (glibc 2.39) para compartir una base coherente; las distribuciones Linux con una glibc
 más antigua podrían no ejecutar estos binarios.
 
-Una etiqueta que contenga un guion, como `v1.0.0-rc.3`, se publica automáticamente como **pre-release**. Una etiqueta
+Una etiqueta que contenga un guion, como `v1.0.0-rc.4`, se publica automáticamente como **pre-release**. Una etiqueta
 como `v1.0.0` se publica como una Release normal. Antes de compilar, el workflow comprueba que la versión del `Cargo.toml`
 raíz coincida con la etiqueta; antes de crear una nueva etiqueta, actualiza conjuntamente la versión del workspace, los
 requisitos de versión de las dependencias internas por ruta y `Cargo.lock`. Las etiquetas son identificadores inmutables

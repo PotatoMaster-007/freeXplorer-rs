@@ -111,7 +111,7 @@ it would delete before it deletes any of it, and refuses, deleting nothing, if a
 .B mount \fItarget\fR [partition|all] [options]
 Show a partition as a folder (or a drive letter on Windows). See MOUNT OPTIONS.
 .TP
-.B format \fItarget\fR (--all | --partitions \fIa,b\fR | --whole) [--label \fINAME\fR] [--cluster-size \fI16K\fR] [--content-size \fI100G\fR] [--dry-run] [--yes | --no] [--confirm \fI"disk 3"\fR]
+.B format \fItarget\fR (--all | --partitions \fIa,b\fR | --whole) [--label \fINAME\fR] [--cluster-size \fI16K\fR] [--dry-run] [--yes | --no] [--confirm \fI"disk 3"\fR]
 Erase and lay out a console drive: \fB--all\fR every partition, \fB--partitions\fR only those named (\fBcompat\fR redoes just the
 Xbox 1 Compatibility partition), \fB--whole\fR one volume over a whole image (images only), and \fB--dry-run\fR writes nothing.
 It lists what will be erased and asks for confirmation: a disk needs its name typed or \fB--confirm\fR, an image needs

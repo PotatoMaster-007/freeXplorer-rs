@@ -255,7 +255,6 @@ pub struct FormatRequest {
     pub whole_image: bool,
     pub partition_ids: Vec<String>,
     pub content_sectors_per_cluster: u32,
-    pub content_length: u64,
     pub label: Option<String>,
     pub compat_flavor: Flavor,
 }
@@ -269,8 +268,6 @@ pub struct FormatForm {
     pub compat_is_formatted: bool,
     pub compat_only: bool,
     pub label: String,
-    pub limit_content: bool,
-    pub content_gigabytes: String,
     pub cluster: usize,
     pub compat_original_style: bool,
     pub confirm: String,
@@ -313,8 +310,6 @@ impl FormatForm {
             compat_is_formatted,
             compat_only: false,
             label: String::new(),
-            limit_content: false,
-            content_gigabytes: String::new(),
             cluster: 0,
             compat_original_style: false,
             confirm: String::new(),
@@ -376,35 +371,10 @@ impl FormatForm {
         (!self.compat_only && self.label.chars().count() > 15).then_some("A label can be 15 characters at most.")
     }
 
-    fn gigabytes(&self) -> Option<u64> {
-        let gb: f64 = self.content_gigabytes.trim().parse().ok()?;
-        (gb.is_finite() && gb > 0.0).then(|| (gb * (1u64 << 30) as f64) as u64 / 512 * 512)
-    }
-
-    pub fn content_size_problem(&self) -> Option<String> {
-        if self.compat_only || !self.limit_content || self.content_gigabytes.trim().is_empty() {
-            return None;
-        }
-        let Some(bytes) = self.gigabytes() else {
-            return Some("Type a number of gigabytes.".into());
-        };
-        if let Some(content) = self.choices.iter().find(|c| c.id == layout::CONTENT_ID)
-            && bytes > content.length
-        {
-            return Some(format!("That's more than the {} available.", content.size_text()));
-        }
-        if bytes < 0x100_0000 {
-            return Some("That's too small.".into());
-        }
-        None
-    }
-
     pub fn can_format(&self) -> bool {
         self.confirm.trim().eq_ignore_ascii_case(&self.confirmation_phrase())
             && self.label_problem().is_none()
-            && self.content_size_problem().is_none()
             && (self.whole_image || self.compat_only || self.choices.iter().any(|c| c.selected))
-            && (self.compat_only || !self.limit_content || !self.content_gigabytes.trim().is_empty())
     }
 
     pub fn build_request(&self) -> Option<FormatRequest> {
@@ -421,16 +391,10 @@ impl FormatForm {
                 whole_image: false,
                 partition_ids: vec![layout::COMPAT_ID.to_string()],
                 content_sectors_per_cluster: 0,
-                content_length: 0,
                 label: None,
                 compat_flavor: flavor,
             });
         }
-        let content_length = if self.limit_content {
-            self.gigabytes().unwrap_or(0)
-        } else {
-            0
-        };
         let label = self.label.trim();
         Some(FormatRequest {
             whole_image: self.whole_image,
@@ -441,7 +405,6 @@ impl FormatForm {
                 .map(|c| c.id.clone())
                 .collect(),
             content_sectors_per_cluster: CLUSTER_CHOICES[self.cluster].1,
-            content_length,
             label: (!label.is_empty()).then(|| label.to_string()),
             compat_flavor: flavor,
         })
@@ -1586,28 +1549,13 @@ mod tests {
     }
 
     #[test]
-    fn labels_and_sizes_are_checked() {
+    fn labels_are_checked() {
         let mut form = format_form(None);
         form.confirm = "format".into();
         form.label = "x".repeat(16);
         assert!(form.label_problem().is_some() && !form.can_format());
         form.label = "Games".into();
         assert!(form.can_format());
-
-        form.limit_content = true;
-        assert!(!form.can_format(), "a limit with no size isn't a choice yet");
-        form.content_gigabytes = "abc".into();
-        assert_eq!(
-            form.content_size_problem().as_deref(),
-            Some("Type a number of gigabytes.")
-        );
-        form.content_gigabytes = "0.001".into();
-        assert_eq!(form.content_size_problem().as_deref(), Some("That's too small."));
-        form.content_gigabytes = "9999".into();
-        assert!(form.content_size_problem().unwrap().starts_with("That's more than"));
-        form.content_gigabytes = "1".into();
-        assert!(form.can_format());
-        assert_eq!(form.build_request().unwrap().content_length, 1 << 30);
     }
 
     #[test]

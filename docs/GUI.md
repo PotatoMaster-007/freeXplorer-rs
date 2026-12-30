@@ -162,8 +162,8 @@ unmounted:
 *Format...* erases partitions, and you have to type the disk's name first.
 
 - **Format the drive** erases the partitions you tick: Content and the Xbox 1 Compatibility partition, plus the system
-  partitions if the drive doesn't have them. *Limit Content to (GB)* leaves the rest unused, and the cluster size and the
-  Content label (*Volume label*) can be chosen.
+  partitions if the drive doesn't have them. Content runs to the end of the drive, and its cluster size and label (*Volume
+  label*) can be chosen.
 - **Only the Xbox 1 Compatibility partition** makes it if the drive hasn't got one, or erases it and makes it again.
   Nothing else is touched.
 - **Advanced** (with either of the two) has a tick to format the compatibility partition in the original Xbox (little

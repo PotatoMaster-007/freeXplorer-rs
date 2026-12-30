@@ -486,15 +486,6 @@ fn format_window(ctx: &egui::Context, p: &Palette, form: &mut FormatForm) -> Out
                         });
                     ui.end_row();
 
-                    if form.show_choices() {
-                        ui.checkbox(&mut form.limit_content, "Limit Content to (GB)");
-                        ui.add_enabled(
-                            form.limit_content,
-                            TextEdit::singleline(&mut form.content_gigabytes).desired_width(100.0),
-                        );
-                        ui.end_row();
-                    }
-
                     ui.label("Volume label");
                     ui.add(
                         TextEdit::singleline(&mut form.label)
@@ -503,9 +494,6 @@ fn format_window(ctx: &egui::Context, p: &Palette, form: &mut FormatForm) -> Out
                     );
                     ui.end_row();
                 });
-        }
-        if let Some(problem) = form.content_size_problem() {
-            ui.label(RichText::new(problem).color(p.error));
         }
         if let Some(problem) = form.label_problem() {
             ui.label(RichText::new(problem).color(p.error));

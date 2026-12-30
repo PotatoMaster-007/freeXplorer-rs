@@ -176,15 +176,26 @@ fn asking_for_a_partition_twice_formats_it_once() {
     assert_eq!(plan.len(), 1);
 }
 
+/// The length of Content isn't written anywhere: where its files start follows from how long the
+/// partition is, so format has to lay it out over the same length it is later opened with.
 #[test]
-fn content_can_be_made_smaller_than_the_drive() {
-    let (_, device) = drive(8 * GIB);
-    let options = HddFormatOptions {
-        content_length: 2 * GIB,
-        ..Default::default()
-    };
-    let plan = formatter::plan(&device, &["content"], &options).unwrap();
-    assert_eq!(plan[0].partition.length, 2 * GIB);
+fn content_is_opened_with_the_geometry_it_was_formatted_with() {
+    for (length, signed) in [(8 * GIB, None), (32 * GIB, None), (32 * GIB, Some(16 * GIB))] {
+        let (memory, device) = drive(length);
+        if let Some(signed) = signed {
+            claim(&memory, signed);
+        }
+        let options = HddFormatOptions::default();
+        let plan = formatter::plan(&device, &["content"], &options).unwrap();
+        formatter::format(&device, &["content"], &options, |_, _| {}).unwrap();
+
+        let scan = scanner::scan(device.as_ref()).unwrap();
+        let content = scan.partitions.iter().find(|p| p.id() == "content").unwrap();
+        assert_eq!(content.length(), signed.unwrap_or(length) - layout::CONTENT_OFFSET);
+        let volume = scanner::open_partition(&device, content, true).unwrap();
+        assert_eq!(volume.geometry(), &plan[0].geometry);
+        assert!(!volume.is_read_only());
+    }
 }
 
 #[test]

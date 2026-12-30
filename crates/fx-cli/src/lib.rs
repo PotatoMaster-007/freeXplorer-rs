@@ -195,7 +195,7 @@ moving files
 
 formatting
   format <target> (--all | --partitions a,b | --whole) [--label NAME] [--cluster-size 16K]
-         [--content-size 100G] [--dry-run] [--yes | --no] [--confirm \"disk 3\"]
+         [--dry-run] [--yes | --no] [--confirm \"disk 3\"]
          --no (or -n) answers the question with no: the plan is shown and nothing is written.
   new-image <file> --size 8G [--partition]     make an empty drive image to practice on
 
