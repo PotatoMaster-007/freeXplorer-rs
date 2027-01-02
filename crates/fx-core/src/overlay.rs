@@ -12,12 +12,18 @@
 //! SHA-256 of the original chunk and a SHA-256 of the replacement bytes. This lets `apply`
 //! preflight every block before touching the base device and reject stale or damaged changes.
 //!
+//! A block that has a record and is written again is not changed in the file at once. It waits in
+//! memory, and at the next flush all that wait are put in a journal next to the file, then over
+//! their old records, and then the journal is removed. So a cut in the middle of that leaves
+//! either the old records or a journal that says what they were going to be, and never only a
+//! half written record. A journal found when the file is opened is read in.
+//!
 //! The base device is never written by the overlay itself. A changes file is not a transaction
 //! log for a physical disk: applying it can still be interrupted, so callers must make and keep
 //! a verified backup before applying it.
 
-use std::collections::HashMap;
-use std::fs::{File, OpenOptions};
+use std::collections::{BTreeMap, HashMap};
+use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -45,6 +51,15 @@ const SAMPLE_BYTES: usize = 64 * 1024;
 /// The places that tell drives apart are multiples of this, whatever the sectors of the drive are.
 const SAMPLE_ALIGN: u64 = 4096;
 const FLUSH_EVERY: u64 = 16 << 20;
+const JOURNAL_MAGIC: &[u8; 8] = b"FXJRNL01";
+/// A journal: the magic, the SHA-256 of the header of its changes file, then for every block its
+/// number and contents, and the SHA-256 of all that.
+const JOURNAL_ENTRY: usize = 8 + CHUNK as usize;
+/// How many rewritten blocks wait for a flush before they are put in the file anyway.
+const MAX_WAITING: usize = 4096;
+
+/// The new contents of blocks that have a record, by block number.
+type Waiting = BTreeMap<u64, Vec<u8>>;
 
 #[derive(Clone)]
 struct RecordMeta {
@@ -57,6 +72,110 @@ struct State {
     /// chunk number -> location and SHA-256 of the unmodified base chunk
     index: HashMap<u64, RecordMeta>,
     records: u64,
+    /// Rewritten blocks whose records in the file still have what they had before.
+    waiting: Waiting,
+}
+
+impl State {
+    /// The block number, original hash and replacement of the record of `chunk`.
+    fn record(&self, chunk: u64, meta: &RecordMeta) -> io::Result<(u64, [u8; 32], Vec<u8>)> {
+        match self.waiting.get(&chunk) {
+            Some(data) => Ok((chunk, meta.original_hash, data.clone())),
+            None => read_record(&self.file, meta.at),
+        }
+    }
+}
+
+/// The journal that goes with a changes file.
+pub(crate) fn journal_path(changes: &Path) -> PathBuf {
+    let mut path = changes.as_os_str().to_os_string();
+    path.push(".journal");
+    PathBuf::from(path)
+}
+
+fn header_hash(file: &File) -> io::Result<[u8; 32]> {
+    let mut bytes = vec![0u8; HEADER as usize];
+    read_exact_at(file, &mut bytes, 0)?;
+    Ok(sha256(&bytes))
+}
+
+/// Puts the journal in place in one step, so that one that is there is whole.
+fn write_journal(changes: &Path, file: &File, waiting: &Waiting) -> io::Result<()> {
+    let mut bytes = Vec::with_capacity(40 + waiting.len() * JOURNAL_ENTRY + 32);
+    bytes.extend_from_slice(JOURNAL_MAGIC);
+    bytes.extend_from_slice(&header_hash(file)?);
+    for (chunk, data) in waiting {
+        bytes.extend_from_slice(&chunk.to_le_bytes());
+        bytes.extend_from_slice(data);
+    }
+    let digest = sha256(&bytes);
+    bytes.extend_from_slice(&digest);
+    crate::backup::write_checksum_bytes(&journal_path(changes), &bytes)
+}
+
+/// What the journal of a changes file says, if there is one that is whole and was made for it.
+/// One that isn't was cut short before any record was touched.
+fn read_journal(changes: &Path, file: &File, length: u64) -> io::Result<Waiting> {
+    let mut waiting = Waiting::new();
+    let path = journal_path(changes);
+    let size = match fs::metadata(&path) {
+        Ok(found) => found.len(),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(waiting),
+        Err(e) => return Err(e),
+    };
+    // more than can ever have been waiting is not a journal of ours
+    if size > (40 + (MAX_WAITING + 1) * JOURNAL_ENTRY + 32) as u64 {
+        return Ok(waiting);
+    }
+    let bytes = fs::read(&path)?;
+    let Some(body_length) = bytes.len().checked_sub(32).filter(|&n| n >= 40) else {
+        return Ok(waiting);
+    };
+    let (body, digest) = bytes.split_at(body_length);
+    if &body[..8] != JOURNAL_MAGIC
+        || body[8..40] != header_hash(file)?
+        || (body.len() - 40) % JOURNAL_ENTRY != 0
+        || sha256(body) != digest
+    {
+        return Ok(waiting);
+    }
+    for entry in body[40..].as_chunks::<JOURNAL_ENTRY>().0 {
+        let chunk = u64::from_le_bytes(entry[..8].try_into().unwrap());
+        if chunk.checked_mul(CHUNK).is_some_and(|start| start < length) {
+            waiting.insert(chunk, entry[8..].to_vec());
+        }
+    }
+    Ok(waiting)
+}
+
+fn remove_journal(changes: &Path) -> io::Result<()> {
+    match fs::remove_file(journal_path(changes)) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// Puts what is waiting over its records and has it made permanent, by way of the journal.
+fn commit(changes: &Path, state: &mut State) -> io::Result<()> {
+    if state.waiting.is_empty() {
+        return Ok(());
+    }
+    write_journal(changes, &state.file, &state.waiting)?;
+    for (chunk, block) in &state.waiting {
+        let meta = state
+            .index
+            .get(chunk)
+            .ok_or_else(|| bad("a waiting block has no record"))?;
+        let data_hash = sha256(block);
+        write_all_at(&state.file, block, meta.at + RECORD_PREFIX)?;
+        write_all_at(&state.file, &data_hash, meta.at + 40)?;
+        let checksum = record_hash(*chunk, &meta.original_hash, &data_hash, block);
+        write_all_at(&state.file, &checksum, meta.at + RECORD_HASH_OFFSET)?;
+    }
+    state.file.sync_data()?;
+    remove_journal(changes)?;
+    state.waiting.clear();
+    Ok(())
 }
 
 pub struct OverlayDevice {
@@ -263,13 +382,18 @@ fn device_identity_hash(base: &dyn BlockDevice, identity: &str, scheme: Scheme) 
 
 /// Where `base` stands against the first `records` records of a changes file, without a
 /// device built from it: for telling why it doesn't fit.
-fn applied_state_of_file(file: &File, records: usize, base: &dyn BlockDevice) -> io::Result<AppliedState> {
+fn applied_state_of_file(
+    file: &File,
+    records: usize,
+    base: &dyn BlockDevice,
+    waiting: &Waiting,
+) -> io::Result<AppliedState> {
     let mut state = AppliedState {
         total: records,
         ..AppliedState::default()
     };
     for i in 0..records as u64 {
-        let (chunk, original_hash, data) = read_record(file, HEADER + i * RECORD)?;
+        let (chunk, original_hash, data) = record_at(file, HEADER + i * RECORD, waiting)?;
         if chunk.checked_mul(CHUNK).is_none_or(|start| start >= base.len()) {
             return Err(bad("a record in the changes file is outside the device"));
         }
@@ -382,6 +506,21 @@ fn read_record(file: &File, at: u64) -> io::Result<(u64, [u8; 32], Vec<u8>)> {
     Ok((chunk, original_hash, data))
 }
 
+/// The record at `at`, or what the journal says it was going to be, in which case what is in
+/// the file may be half written and isn't looked at. The block number and the original hash are
+/// never rewritten.
+fn record_at(file: &File, at: u64, waiting: &Waiting) -> io::Result<(u64, [u8; 32], Vec<u8>)> {
+    if !waiting.is_empty() {
+        let mut prefix = [0u8; 40];
+        read_exact_at(file, &mut prefix, at)?;
+        let chunk = u64::from_le_bytes(prefix[..8].try_into().unwrap());
+        if let Some(data) = waiting.get(&chunk) {
+            return Ok((chunk, prefix[8..40].try_into().unwrap(), data.clone()));
+        }
+    }
+    read_record(file, at)
+}
+
 impl OverlayDevice {
     /// Compatibility helper for core tests and callers without separate device metadata. CLI
     /// and GUI callers should use `open_with_identity` with the enumerated physical disk or
@@ -490,7 +629,10 @@ impl OverlayDevice {
 
         let mut index = HashMap::new();
         let mut records = 0u64;
+        let mut waiting = Waiting::new();
         if existing == 0 {
+            // one left behind by a file that was here before says nothing about this one
+            remove_journal(path)?;
             let bytes = header(identity_hash, length, sector_size, &connected_as);
             write_all_at(&file, &bytes, 0)?;
             file.sync_all()?;
@@ -553,7 +695,8 @@ impl OverlayDevice {
                         // an attempt to apply these changes that stopped half way also changes what is
                         // stored, so before saying it is another drive the blocks are looked at
                         let complete = ((existing - HEADER) / RECORD) as usize;
-                        let state = applied_state_of_file(&file, complete, base.as_ref())?;
+                        let kept = read_journal(path, &file, length)?;
+                        let state = applied_state_of_file(&file, complete, base.as_ref(), &kept)?;
                         let taking_off = undoing && state.other == 0 && state.total > 0;
                         if state.is_fully_applied() && !taking_off {
                             return Err(bad(format!(
@@ -589,9 +732,10 @@ impl OverlayDevice {
             records = complete_bytes / RECORD;
             let remainder = complete_bytes % RECORD;
             let mut seen = std::collections::HashSet::new();
+            waiting = read_journal(path, &file, length)?;
             for i in 0..records {
                 let at = HEADER + i * RECORD;
-                let (chunk, original_hash, _) = read_record(&file, at)?;
+                let (chunk, original_hash, _) = record_at(&file, at, &waiting)?;
                 if chunk.checked_mul(CHUNK).is_none_or(|start| start >= length) {
                     return Err(bad(format!(
                         "{} is damaged, it has a chunk outside the base device",
@@ -615,9 +759,22 @@ impl OverlayDevice {
                 file.set_len(HEADER + records * RECORD)?;
                 file.sync_all()?;
             }
+            // a block appended just before a cut may not have made it, its entry goes with it
+            waiting.retain(|chunk, _| index.contains_key(chunk));
         }
 
         let full = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let mut state = State {
+            file,
+            index,
+            records,
+            waiting,
+        };
+        // finish what was being written; read-only, it is just read from memory
+        if writable {
+            commit(&full, &mut state)?;
+            remove_journal(&full)?;
+        }
         Ok(OverlayDevice {
             name: format!("{} (changes kept in {})", base.name(), full.display()),
             base,
@@ -630,7 +787,7 @@ impl OverlayDevice {
             connected_as,
             resuming,
             writable,
-            state: Mutex::new(State { file, index, records }),
+            state: Mutex::new(state),
         })
     }
 
@@ -708,7 +865,7 @@ impl OverlayDevice {
         };
         for chunk in chunks {
             let meta = state.index.get(&chunk).expect("chunk came from index");
-            let (record_chunk, _, data) = read_record(&state.file, meta.at)?;
+            let (record_chunk, _, data) = state.record(chunk, meta)?;
             if record_chunk != chunk {
                 return Err(bad("changes file index does not match its record"));
             }
@@ -760,7 +917,7 @@ impl OverlayDevice {
         let mut since_flush = 0u64;
         for chunk in chunks {
             let meta = state.index.get(&chunk).expect("chunk came from index");
-            let (record_chunk, original_hash, data) = read_record(&state.file, meta.at)?;
+            let (record_chunk, original_hash, data) = state.record(chunk, meta)?;
             if record_chunk != chunk || original_hash != meta.original_hash {
                 return Err(bad("changes file index does not match its record"));
             }
@@ -809,7 +966,7 @@ impl OverlayDevice {
         let mut plan = UndoPlan::default();
         for chunk in chunks {
             let meta = state.index.get(&chunk).expect("chunk came from index");
-            let (record_chunk, original_hash, data) = read_record(&state.file, meta.at)?;
+            let (record_chunk, original_hash, data) = state.record(chunk, meta)?;
             if record_chunk != chunk || original_hash != meta.original_hash {
                 return Err(bad("changes file index does not match its record"));
             }
@@ -851,7 +1008,7 @@ impl OverlayDevice {
                 .index
                 .get(&chunk)
                 .ok_or_else(|| bad("a block of the plan isn't in the changes file"))?;
-            let (_, original_hash, data) = read_record(&state.file, meta.at)?;
+            let (_, original_hash, data) = state.record(chunk, meta)?;
             let old = read_chunk(backup, chunk)?;
             if sha256(&old) != original_hash {
                 return Err(bad(format!("the backup changed while it was in use, at block {chunk}")));
@@ -900,16 +1057,14 @@ impl OverlayDevice {
     }
 
     fn store(&self, state: &mut State, chunk: u64, original_hash: [u8; 32], block: &[u8]) -> io::Result<()> {
-        let data_hash = sha256(block);
-        if let Some(meta) = state.index.get(&chunk).cloned() {
-            // Write payload and its hash before the record checksum. A crash during this
-            // update leaves an invalid checksum, never a silently mixed record.
-            write_all_at(&state.file, block, meta.at + RECORD_PREFIX)?;
-            write_all_at(&state.file, &data_hash, meta.at + 40)?;
-            let checksum = record_hash(chunk, &meta.original_hash, &data_hash, block);
-            write_all_at(&state.file, &checksum, meta.at + RECORD_HASH_OFFSET)?;
+        if state.index.contains_key(&chunk) {
+            state.waiting.insert(chunk, block.to_vec());
+            if state.waiting.len() >= MAX_WAITING {
+                commit(&self.path, state)?;
+            }
             return Ok(());
         }
+        let data_hash = sha256(block);
         let at = HEADER + state.records * RECORD;
         let mut record = vec![0u8; RECORD as usize];
         record[..8].copy_from_slice(&chunk.to_le_bytes());
@@ -962,11 +1117,14 @@ impl BlockDevice for OverlayDevice {
                         self.base.read_at(from, &mut buf[span(from, pos)])?;
                     }
                     let within = pos - chunk * CHUNK;
-                    read_exact_at(
-                        &state.file,
-                        &mut buf[span(pos, piece_end)],
-                        meta.at + RECORD_PREFIX + within,
-                    )?;
+                    let target = &mut buf[span(pos, piece_end)];
+                    match state.waiting.get(&chunk) {
+                        Some(data) => {
+                            let from = within as usize;
+                            target.copy_from_slice(&data[from..from + target.len()]);
+                        }
+                        None => read_exact_at(&state.file, target, meta.at + RECORD_PREFIX + within)?,
+                    }
                 }
                 None => {
                     pending.get_or_insert(pos);
@@ -1005,8 +1163,14 @@ impl BlockDevice for OverlayDevice {
 
             let (original_hash, mut block) = match state.index.get(&chunk) {
                 Some(meta) => {
-                    let mut block = vec![0u8; CHUNK as usize];
-                    read_exact_at(&state.file, &mut block, meta.at + RECORD_PREFIX)?;
+                    let block = match state.waiting.get(&chunk) {
+                        Some(data) => data.clone(),
+                        None => {
+                            let mut block = vec![0u8; CHUNK as usize];
+                            read_exact_at(&state.file, &mut block, meta.at + RECORD_PREFIX)?;
+                            block
+                        }
+                    };
                     (meta.original_hash, block)
                 }
                 None => {
@@ -1025,27 +1189,43 @@ impl BlockDevice for OverlayDevice {
     }
 
     fn flush(&self) -> io::Result<()> {
-        if self.writable {
-            self.lock().file.sync_data()
+        if !self.writable {
+            return Ok(());
+        }
+        let mut state = self.lock();
+        if state.waiting.is_empty() {
+            state.file.sync_data()
         } else {
-            Ok(())
+            // it syncs the whole file, appended records and all
+            commit(&self.path, &mut state)
         }
     }
 
     fn drop_cache(&self) -> io::Result<bool> {
         let base = self.base.drop_cache()?;
-        let state = self.lock();
+        let mut state = self.lock();
         if self.writable {
+            commit(&self.path, &mut state)?;
             state.file.sync_data()?;
         }
         Ok(crate::device::drop_file_cache(&state.file)? && base)
     }
 }
 
+impl Drop for OverlayDevice {
+    fn drop(&mut self) {
+        if self.writable {
+            // `flush` is the call that says whether it worked, this is for who didn't make it
+            let state = self.state.get_mut().unwrap_or_else(|p| p.into_inner());
+            let _ = commit(&self.path, state);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::device::MemoryDevice;
+    use crate::device::{MemoryDevice, read_vec};
     use crate::testing::{StrictSectors, drive_with_sectors, random_bytes};
     use std::io::Write;
     use std::sync::Arc;
@@ -1786,5 +1966,103 @@ mod tests {
         std::fs::write(&path, legacy).unwrap();
         let err = OverlayDevice::open(base, &path).err().unwrap();
         assert!(err.to_string().contains("legacy FXDIFF01"));
+    }
+
+    // ---- a cut while a record is being written again ----
+
+    /// A changes file with one record that has `first` on the drive's side of it, and the state
+    /// of an overlay that has just been given `second` for the same block and stops there.
+    fn cut_short(path: &Path, base: &Device, half_journal: bool, half_record: bool) {
+        let overlay = OverlayDevice::open(base.clone(), path).unwrap();
+        overlay.write_at(100, b"first").unwrap();
+        overlay.flush().unwrap();
+        overlay.write_at(100, b"second").unwrap();
+        {
+            let state = overlay.lock();
+            write_journal(&overlay.path, &state.file, &state.waiting).unwrap();
+            if half_record {
+                // some of the new contents over the old record, its checksums still the old ones
+                let at = state.index[&0].at + RECORD_PREFIX;
+                write_all_at(&state.file, &[0xEE; 300], at).unwrap();
+            }
+        }
+        if half_journal {
+            let journal = journal_path(path);
+            let length = fs::metadata(&journal).unwrap().len();
+            let file = OpenOptions::new().write(true).open(&journal).unwrap();
+            file.set_len(length / 2).unwrap();
+        }
+        // nothing else gets done: what is waiting is thrown away, as with the process
+        overlay.lock().waiting.clear();
+    }
+
+    fn six_at_100(device: &dyn BlockDevice) -> Vec<u8> {
+        read_vec(device, 100, 6).unwrap()
+    }
+
+    #[test]
+    fn rewritten_blocks_reach_their_records_at_a_flush() {
+        let (base, data) = drive(32_768, 2);
+        let (_dir, path) = file();
+        let overlay = OverlayDevice::open(base.clone(), &path).unwrap();
+        overlay.write_at(100, b"first").unwrap();
+        overlay.flush().unwrap();
+        let on_disk = || fs::read(&path).unwrap()[(HEADER + RECORD_PREFIX + 100) as usize..][..6].to_vec();
+
+        overlay.write_at(100, b"second").unwrap();
+        assert_eq!(six_at_100(&overlay), b"second", "reading sees it");
+        assert_eq!(&on_disk()[..5], b"first", "the record waits");
+        overlay.flush().unwrap();
+        assert_eq!(on_disk(), b"second");
+        assert!(!journal_path(&path).exists());
+        assert_eq!(read_vec(base.as_ref(), 100, 6).unwrap(), data[100..106]);
+    }
+
+    #[test]
+    fn a_cut_while_records_are_written_over_loses_nothing_the_journal_has() {
+        let (base, _) = drive(32_768, 2);
+        for half_record in [false, true] {
+            let (_dir, path) = file();
+            cut_short(&path, &base, false, half_record);
+            let before = fs::read(&path).unwrap();
+
+            // read-only it is read from the journal and nothing is touched
+            let identity = format!("device-name:{}", base.name());
+            let reading = OverlayDevice::open_read_only_with_identity(base.clone(), &path, &identity).unwrap();
+            assert_eq!(six_at_100(&reading), b"second");
+            drop(reading);
+            assert_eq!(fs::read(&path).unwrap(), before);
+            assert!(journal_path(&path).exists());
+
+            let writing = OverlayDevice::open(base.clone(), &path).unwrap();
+            assert_eq!(six_at_100(&writing), b"second");
+            assert!(!journal_path(&path).exists(), "finished, and no longer needed");
+            drop(writing);
+            assert_eq!(
+                six_at_100(&OverlayDevice::open(base.clone(), &path).unwrap()),
+                b"second"
+            );
+        }
+    }
+
+    #[test]
+    fn a_journal_that_was_cut_short_is_dropped_with_the_records_as_they_were() {
+        let (base, _) = drive(32_768, 2);
+        let (_dir, path) = file();
+        cut_short(&path, &base, true, false);
+        let overlay = OverlayDevice::open(base.clone(), &path).unwrap();
+        assert_eq!(&six_at_100(&overlay)[..5], b"first");
+        assert!(!journal_path(&path).exists());
+    }
+
+    #[test]
+    fn a_journal_left_by_an_earlier_file_says_nothing_about_a_new_one() {
+        let (base, data) = drive(32_768, 2);
+        let (_dir, path) = file();
+        cut_short(&path, &base, false, false);
+        fs::remove_file(&path).unwrap();
+        let overlay = OverlayDevice::open(base.clone(), &path).unwrap();
+        assert_eq!(six_at_100(&overlay), data[100..106]);
+        assert!(!journal_path(&path).exists());
     }
 }

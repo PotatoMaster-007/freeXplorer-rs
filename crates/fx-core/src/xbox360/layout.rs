@@ -49,10 +49,6 @@ pub const DEVKIT_HEADER_ID: u32 = 0x0002_0000;
 /// and big endian.
 const DEVKIT_HEADER_LENGTH: usize = 24;
 
-/// the game cache region as the public docs list it also covers the two sysext partitions,
-/// so the part that's really cache stops where SysExt starts
-const SYSTEM_EXT_REGION_LENGTH: u64 = SYSTEM_EXT_LENGTH + SYSTEM_EXT2_LENGTH;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PartitionFileSystem {
     Fatx,
@@ -81,6 +77,11 @@ impl PartitionSpec {
 
 /// The console only sees as many sectors as the security sector claims, and that
 /// count is a 32 bit number, so nothing past 2 TiB exists as far as it's concerned.
+///
+/// This is a heuristic. The count at 0x58 of the security sector, little endian, is taken when it
+/// ends past the compatibility partition and not past the drive. Nothing else in the sector is
+/// looked at and its signature isn't checked, so on a drive that never was in a console four
+/// bytes that happen to fall in that range would be believed too.
 pub fn visible_length(device: &dyn BlockDevice) -> Result<u64> {
     let length = device.len() / 512 * 512;
     let mut visible = length.min(0xFFFF_FFFFu64 * 512);
@@ -152,7 +153,9 @@ pub fn partitions(visible_length: u64) -> Vec<PartitionSpec> {
             id: GAME_CACHE_ID,
             name: "Game Cache",
             offset: GAME_CACHE_OFFSET,
-            length: GAME_CACHE_LENGTH - SYSTEM_EXT_REGION_LENGTH,
+            // the region the public docs call game cache, `GAME_CACHE_LENGTH`, also covers the two
+            // sysext partitions, so the part that is really cache stops where SysExt starts
+            length: SYSTEM_EXT_OFFSET - GAME_CACHE_OFFSET,
             file_system: PartitionFileSystem::Sfcx,
             description: "Console cache. Not FATX, can't be browsed.",
         },
@@ -375,6 +378,11 @@ mod tests {
         assert_eq!(at("content").offset, 0x130EB0000);
         assert_eq!(at("content").length, (8u64 << 30) - 0x130EB0000);
         assert_eq!(at("gamecache").length, 0x8C00_0000);
+        assert_eq!(at("gamecache").end(), at("sysext").offset);
+        // the documented region is the cache and both sysext partitions
+        assert_eq!(GAME_CACHE_LENGTH, 0x8C00_0000 + SYSTEM_EXT_LENGTH + SYSTEM_EXT2_LENGTH);
+        assert_eq!(at("sysext").end(), at("sysext2").offset);
+        assert_eq!(at("sysext2").end(), at("compat").offset);
     }
 
     #[test]

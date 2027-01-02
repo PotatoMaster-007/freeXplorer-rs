@@ -39,6 +39,7 @@ En un montaje de solo lectura también se pueden ver los borrados (`mount --dele
 | [docs/es/COMPILAR.md](docs/es/COMPILAR.md) | qué necesitas, cómo compilar, instalar, usar sin root en Linux, comprobar tu compilación, GitHub Actions y resolver problemas |
 | [docs/COMPARISON.md](docs/COMPARISON.md) y [docs/es/COMPARATIVA.md](docs/es/COMPARATIVA.md) | si cumple los estándares y comparación con Velocity-Next, free60, FATXplorer, FATX y el original, en inglés y español |
 | [docs/GITHUB.md](docs/GITHUB.md) y [docs/es/GITHUB.md](docs/es/GITHUB.md) | cómo trabajar con el fork, activar Actions, sincronizar upstream y publicar releases |
+| [docs/es/POLITICAS_V1.md](docs/es/POLITICAS_V1.md) | confirmaciones, paridad entre CLI y ventana, qué se garantiza al escribir |
 | `man freexplorer-rs`, `man freexplorer-rs-gui` | lo mismo como páginas de manual ([man/](man/), en español en [man/es/](man/es/)) |
 | [fuzz/README.es.md](fuzz/README.es.md) | los objetivos de fuzzing |
 | [PHYSICAL_DISK_TEST_PLAN.md](PHYSICAL_DISK_TEST_PLAN.md) y [PHYSICAL_DISK_TEST_PLAN.es.md](PHYSICAL_DISK_TEST_PLAN.es.md) | un orden prudente para probar discos reales, en inglés y español |

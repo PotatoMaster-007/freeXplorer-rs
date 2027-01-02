@@ -40,39 +40,59 @@ const REFUSED: u8 = b'E';
 /// the drive the window means looks like.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Request {
-    id: String,
     writable: bool,
-    length: u64,
-    sector_size: u32,
-    serial: String,
-    model: String,
+    /// The drive as the window saw it. What is mounted from it isn't part of what tells it apart.
+    selected: DiskInfo,
+    /// The number the system gave it when it showed up, new for every disk that does. It covers
+    /// the time a password is being typed in.
+    sequence: Option<String>,
 }
 
 impl Request {
     fn of(disk: &DiskInfo, writable: bool) -> Request {
         Request {
-            id: disk.id.clone(),
             writable,
-            length: disk.length,
-            sector_size: disk.sector_size,
-            serial: disk.serial.clone(),
-            model: disk.model.clone(),
+            selected: DiskInfo {
+                has_volumes: false,
+                is_system: false,
+                ..disk.clone()
+            },
+            sequence: sequence(&disk.id),
         }
     }
 
-    fn args(&self) -> [String; 6] {
+    fn args(&self) -> [String; 11] {
+        let disk = &self.selected;
         [
-            self.id.clone(),
+            disk.id.clone(),
             if self.writable { "rw" } else { "ro" }.to_string(),
-            self.length.to_string(),
-            self.sector_size.to_string(),
-            self.serial.clone(),
-            self.model.clone(),
+            disk.path.clone(),
+            disk.length.to_string(),
+            disk.sector_size.to_string(),
+            disk.physical_sector_size.to_string(),
+            disk.model.clone(),
+            disk.serial.clone(),
+            disk.bus.clone(),
+            if disk.removable { "removable" } else { "fixed" }.to_string(),
+            self.sequence.clone().unwrap_or_default(),
         ]
     }
 
     fn parse(args: &[String]) -> Result<Request, String> {
-        let [id, mode, length, sector_size, serial, model] = args else {
+        let [
+            id,
+            mode,
+            path,
+            length,
+            sector_size,
+            physical,
+            model,
+            serial,
+            bus,
+            removable,
+            sequence,
+        ] = args
+        else {
             return Err("this program is started by the freeXplorer-rs window, not by hand".into());
         };
         let writable = match mode.as_str() {
@@ -81,27 +101,41 @@ impl Request {
             _ => return Err(format!("{mode} is neither ro nor rw")),
         };
         Ok(Request {
-            id: id.clone(),
             writable,
-            length: length.parse().map_err(|_| "the size isn't a number")?,
-            sector_size: sector_size.parse().map_err(|_| "the sector size isn't a number")?,
-            serial: serial.clone(),
-            model: model.clone(),
+            selected: DiskInfo {
+                id: id.clone(),
+                path: path.clone(),
+                length: length.parse().map_err(|_| "the size isn't a number")?,
+                sector_size: sector_size.parse().map_err(|_| "the sector size isn't a number")?,
+                physical_sector_size: physical
+                    .parse()
+                    .map_err(|_| "the physical sector size isn't a number")?,
+                model: model.clone(),
+                serial: serial.clone(),
+                bus: bus.clone(),
+                removable: removable == "removable",
+                has_volumes: false,
+                is_system: false,
+            },
+            sequence: (!sequence.is_empty()).then(|| sequence.clone()),
         })
     }
 
-    /// The disk to open among those the system lists now, or why none may be.
+    /// The disk to open among those the system lists now, or why none may be. What makes it the
+    /// same disk is what `check_same_device` says, as for a disk that is opened directly.
     fn find(&self, disks: Vec<DiskInfo>) -> Result<DiskInfo, String> {
+        let id = &self.selected.id;
         let disk = disks
             .into_iter()
-            .find(|d| d.id == self.id)
-            .ok_or_else(|| format!("there is no disk {} any more, refresh the list", self.id))?;
-        if Request::of(&disk, self.writable) != *self {
-            return Err(format!("disk {} has changed, refresh the list", self.id));
+            .find(|d| d.id == *id)
+            .ok_or_else(|| format!("there is no disk {id} any more, refresh the list"))?;
+        safety::check_same_device(&self.selected, &disk)?;
+        if self.sequence.is_some() && sequence(id) != self.sequence {
+            return Err(format!("disk {id} has changed, refresh the list"));
         }
         // the drive the system runs from isn't a console's, and root shouldn't hand it out
         if disk.is_system {
-            return Err(format!("disk {} is the one the system runs from", self.id));
+            return Err(format!("disk {id} is the one the system runs from"));
         }
         if self.writable {
             safety::check_write(&disk, false)?;
@@ -257,10 +291,10 @@ fn ask(request: &Request) -> Option<io::Result<File>> {
 
 /// The disks opened for reading so far, so that the window asks for the password once and not at
 /// every click. With each, the number the system gave it when it showed up.
-static OPENED: Mutex<Vec<(Request, Option<String>, File)>> = Mutex::new(Vec::new());
+static OPENED: Mutex<Vec<(Request, File)>> = Mutex::new(Vec::new());
 
 /// A number that is new for every disk that shows up, so that one that was swapped is noticed.
-fn sequence(id: &str) -> Option<String> {
+pub(crate) fn sequence(id: &str) -> Option<String> {
     std::fs::read_to_string(Path::new("/sys/block").join(id).join("diskseq")).ok()
 }
 
@@ -272,10 +306,7 @@ fn device(disk: &DiskInfo, file: File, writable: bool) -> Device {
 pub(crate) fn opened_before(disk: &DiskInfo) -> Option<Device> {
     let wanted = Request::of(disk, false);
     let opened = OPENED.lock().unwrap_or_else(|e| e.into_inner());
-    let (_, seen, file) = opened.iter().find(|(request, ..)| *request == wanted)?;
-    if *seen != sequence(&disk.id) {
-        return None;
-    }
+    let (_, file) = opened.iter().find(|(request, _)| *request == wanted)?;
     Some(device(disk, file.try_clone().ok()?, false))
 }
 
@@ -297,8 +328,8 @@ pub(crate) fn open_disk(disk: &DiskInfo, writable: bool) -> Option<io::Result<De
         // a disk open for writing is held alone, so only the read-only ones are kept
         if !writable {
             let mut opened = OPENED.lock().unwrap_or_else(|e| e.into_inner());
-            opened.retain(|(old, ..)| old.id != request.id);
-            opened.push((request.clone(), sequence(&disk.id), file.try_clone()?));
+            opened.retain(|(old, _)| old.selected.id != request.selected.id);
+            opened.push((request.clone(), file.try_clone()?));
         }
         Ok(device(disk, file, writable))
     }))
@@ -350,6 +381,17 @@ mod tests {
             ..disk()
         };
         assert!(reading.find(vec![swapped]).unwrap_err().contains("changed"));
+        // every way of telling disks apart counts, not only the serial and the size
+        let moved = DiskInfo {
+            bus: "SATA".into(),
+            ..disk()
+        };
+        assert!(reading.find(vec![moved]).unwrap_err().contains("changed"));
+        let renamed = DiskInfo {
+            path: "/dev/other".into(),
+            ..disk()
+        };
+        assert!(reading.find(vec![renamed]).unwrap_err().contains("changed"));
         // the system's own disk isn't even read
         let system = DiskInfo {
             is_system: true,

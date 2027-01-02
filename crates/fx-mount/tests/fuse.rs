@@ -579,3 +579,132 @@ fn a_read_only_mount_can_show_what_was_deleted() {
     drop(file);
     mounted.unmount().unwrap();
 }
+
+/// The entry's read-only attribute is a matter of permission, and not the same as a mount that
+/// can't be written.
+#[test]
+fn what_has_the_read_only_attribute_is_refused_as_a_matter_of_permission() {
+    let device = new_device();
+    {
+        let mut volume = volume_of(&device);
+        let root = volume.root();
+        let file = volume.create_file(root, "kept.bin").unwrap();
+        volume.write(file, 0, b"kept").unwrap();
+        volume
+            .set_attributes(file, fx_core::fatx::Attributes::READ_ONLY)
+            .unwrap();
+        volume.flush().unwrap();
+    }
+    let Some((dir, mounted)) = try_mount(&device, &MountOptions::default(), false) else {
+        return;
+    };
+    let path = dir.path().join("kept.bin");
+    let denied = std::io::ErrorKind::PermissionDenied;
+    let writing = fs::OpenOptions::new().write(true).open(&path);
+    assert_eq!(writing.unwrap_err().kind(), denied);
+    assert_eq!(fs::remove_file(&path).unwrap_err().kind(), denied);
+    assert_eq!(
+        fs::rename(&path, dir.path().join("moved.bin")).unwrap_err().kind(),
+        denied
+    );
+    assert_eq!(fs::read(&path).unwrap(), b"kept");
+    mounted.unmount().unwrap();
+}
+
+/// A device that says how often it was asked to make things permanent.
+struct Counting {
+    inner: Arc<MemoryDevice>,
+    flushes: std::sync::atomic::AtomicUsize,
+}
+
+impl BlockDevice for Counting {
+    fn name(&self) -> &str {
+        self.inner.name()
+    }
+    fn len(&self) -> u64 {
+        self.inner.len()
+    }
+    fn sector_size(&self) -> u32 {
+        self.inner.sector_size()
+    }
+    fn can_write(&self) -> bool {
+        true
+    }
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> std::io::Result<()> {
+        self.inner.read_at(offset, buf)
+    }
+    fn write_at(&self, offset: u64, data: &[u8]) -> std::io::Result<()> {
+        self.inner.write_at(offset, data)
+    }
+    fn flush(&self) -> std::io::Result<()> {
+        self.flushes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.inner.flush()
+    }
+}
+
+#[test]
+fn fsync_reaches_the_drive() {
+    if !fuse_available() {
+        eprintln!("skipped: FUSE isn't usable here");
+        return;
+    }
+    let counting = Arc::new(Counting {
+        inner: new_device(),
+        flushes: Default::default(),
+    });
+    let shared: Device = counting.clone();
+    let volume = FatxVolume::open(shared, true).unwrap();
+    let dir = TempDir::new().unwrap();
+    let folder = dir.path().to_str().unwrap();
+    let mounted = match fx_mount::mount_with(volume, "Test", Some(folder), &MountOptions::default()) {
+        Ok(mounted) => mounted,
+        Err(err) => {
+            eprintln!("skipped: couldn't mount here: {err}");
+            return;
+        }
+    };
+    let asked = || counting.flushes.load(std::sync::atomic::Ordering::SeqCst);
+
+    let mut file = fs::File::create(dir.path().join("saved.bin")).unwrap();
+    file.write_all(&[5u8; 100_000]).unwrap();
+    let before = asked();
+    file.sync_all().unwrap();
+    assert!(asked() > before, "fsync returned without the drive being asked");
+
+    // and what it promised is there for somebody else looking at the drive
+    let shared: Device = counting.inner.clone();
+    let mut other = FatxVolume::open(shared, false).unwrap();
+    let node = other.find("saved.bin").unwrap().unwrap();
+    assert_eq!(other.info(node).size, 100_000);
+    drop(file);
+    mounted.unmount().unwrap();
+}
+
+/// A name no program would write must not take the rest of its folder with it.
+#[test]
+fn a_made_up_name_is_left_out_and_the_folder_still_lists() {
+    let device = new_device();
+    {
+        let mut volume = volume_of(&device);
+        let root = volume.root();
+        for name in ["XXXXXXXX", "fine.bin"] {
+            let file = volume.create_file(root, name).unwrap();
+            volume.write(file, 0, b"x").unwrap();
+        }
+        volume.flush().unwrap();
+    }
+    let mut start = vec![0u8; 4 << 20];
+    device.read_at(0, &mut start).unwrap();
+    let at = start.windows(8).position(|w| w == b"XXXXXXXX").unwrap();
+    device.write_at(at as u64, b"../../gg").unwrap();
+
+    let Some((dir, mounted)) = try_mount(&device, &MountOptions::default(), true) else {
+        return;
+    };
+    let names: Vec<String> = fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, ["fine.bin"]);
+    mounted.unmount().unwrap();
+}

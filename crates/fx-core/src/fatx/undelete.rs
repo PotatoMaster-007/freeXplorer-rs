@@ -126,12 +126,23 @@ impl DeletedEntry {
     }
 }
 
-/// What was found.
+/// What was found. It goes with the volume it was found on.
 #[derive(Debug, Default)]
 pub struct Deleted {
     pub entries: Vec<DeletedEntry>,
     /// Things that make what is found less certain, or that couldn't be looked at.
     pub notes: Vec<String>,
+    pub(super) origin: Origin,
+}
+
+/// What tells the volume a list was made from apart from another: its serial number, the shape
+/// of its table and its length.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Origin {
+    volume_id: u32,
+    cluster_size: u32,
+    cluster_count: u32,
+    length: u64,
 }
 
 /// A deleted entry, before its clusters are guessed.
@@ -277,7 +288,7 @@ impl FatxVolume {
             let mut ended = false;
             for (n, cluster) in self.listing(dir).clusters.clone().into_iter().enumerate() {
                 self.device
-                    .read_at(self.geometry.cluster_offset(cluster), &mut buffer)?;
+                    .read_at(self.geometry.cluster_offset(cluster)?, &mut buffer)?;
                 for (i, raw) in buffer.as_chunks::<ENTRY_SIZE>().0.iter().enumerate() {
                     if is_end(raw) {
                         ended = true;
@@ -315,13 +326,14 @@ impl FatxVolume {
             index += 1;
             if !is_folder
                 || !(1..=count).contains(&first)
-                || has(&used, first)
+                // unless it is what an interrupted restore left, see `guess_alone`
+                || (has(&used, first) && chains.get(&first).is_none_or(|chain| chain.len() != 1))
                 || path.matches('\\').count() > MOST_DEPTH
                 || !opened.insert(first)
             {
                 continue;
             }
-            self.device.read_at(self.geometry.cluster_offset(first), &mut buffer)?;
+            self.device.read_at(self.geometry.cluster_offset(first)?, &mut buffer)?;
             for (slot, raw) in buffer.as_chunks::<ENTRY_SIZE>().0.iter().enumerate() {
                 if is_end(raw) {
                     continue;
@@ -414,7 +426,11 @@ impl FatxVolume {
                 .cmp(&b.path.to_lowercase())
                 .then_with(|| b.modified.cmp(&a.modified))
         });
-        Ok(Deleted { entries, notes })
+        Ok(Deleted {
+            entries,
+            notes,
+            origin: self.origin(),
+        })
     }
 
     /// Writes what a deleted file held to `out`, from the clusters it was guessed to have had.
@@ -434,7 +450,7 @@ impl FatxVolume {
                 break;
             }
             self.device
-                .read_at(self.geometry.cluster_offset(cluster), &mut buffer)?;
+                .read_at(self.geometry.cluster_offset(cluster)?, &mut buffer)?;
             let count = left.min(cluster_size) as usize;
             out.write_all(&buffer[..count])?;
             left -= count as u64;
@@ -467,7 +483,7 @@ impl FatxVolume {
                 .min(entry.size - at)
                 .min((buffer.len() - done) as u64) as usize;
             self.device.read_at(
-                self.geometry.cluster_offset(cluster) + within,
+                self.geometry.cluster_offset(cluster)? + within,
                 &mut buffer[done..done + count],
             )?;
             done += count;
@@ -551,7 +567,10 @@ impl FatxVolume {
         if needed > count as u64 {
             return nothing(Some("it is bigger than the whole volume"));
         }
-        if has(used, first) {
+        // A chain of just the length needed, starting where this did and belonging to nothing, is
+        // what putting it back leaves when it is cut short before the entry is written.
+        let left_behind = chains.get(&first).is_some_and(|chain| chain.len() as u64 == needed);
+        if has(used, first) && !left_behind {
             return nothing(Some(if candidate.is_folder {
                 "the folder's cluster is in use again"
             } else {
@@ -596,6 +615,15 @@ impl FatxVolume {
     /// `guess_alone` for all of them, the ones changed last first: what one takes, those changed
     /// before it can't have. Those of the same moment don't get in each other's way, and folders
     /// keep their cluster whatever their date, as in `fatx`.
+    pub(super) fn origin(&self) -> Origin {
+        Origin {
+            volume_id: self.volume_id,
+            cluster_size: self.geometry.cluster_size,
+            cluster_count: self.geometry.cluster_count,
+            length: self.device.len(),
+        }
+    }
+
     fn guess_newest_first(
         &self,
         candidates: &[Candidate],

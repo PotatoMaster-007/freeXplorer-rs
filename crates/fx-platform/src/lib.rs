@@ -276,6 +276,34 @@ pub(crate) fn validate_open(
     Ok(())
 }
 
+/// How every platform opens a disk. A list on screen can be old, and ids get reshuffled when
+/// something is plugged in or pulled out. So the disks are listed again and compared with the one
+/// that was chosen before it is opened, and once more afterwards, because it can be swapped while
+/// it is being opened. `prepare` is what has to happen between the first check and the opening.
+/// What was opened is closed again if the second check fails.
+pub(crate) fn open_checked(
+    selected: &DiskInfo,
+    writable: bool,
+    allow_pc_disk: bool,
+    list: &dyn Fn() -> Vec<DiskInfo>,
+    prepare: &dyn Fn(&DiskInfo) -> io::Result<()>,
+    open: &dyn Fn(&DiskInfo) -> io::Result<Device>,
+) -> io::Result<Device> {
+    let find = |missing: String| {
+        list()
+            .into_iter()
+            .find(|d| d.id == selected.id)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, missing))
+    };
+    let now = find(format!("Disk {} isn't connected any more.", selected.id))?;
+    validate_open(selected, &now, writable, allow_pc_disk)?;
+    prepare(&now)?;
+    let opened = open(&now)?;
+    let after = find(format!("Disk {} disappeared while it was being opened.", selected.id))?;
+    validate_open(selected, &after, writable, allow_pc_disk)?;
+    Ok(opened)
+}
+
 /// Whether the process can open raw disks without further ado.
 pub fn is_elevated() -> bool {
     sys::is_elevated()
@@ -377,6 +405,73 @@ impl KeepAwake {
 
 #[cfg(test)]
 mod tests {
+    /// A list of disks that is different the second time it is asked for.
+    fn listing(first: Vec<DiskInfo>, then: Vec<DiskInfo>) -> impl Fn() -> Vec<DiskInfo> {
+        let calls = std::cell::Cell::new(0);
+        move || {
+            calls.set(calls.get() + 1);
+            if calls.get() == 1 { first.clone() } else { then.clone() }
+        }
+    }
+
+    #[test]
+    fn a_disk_that_changes_while_it_is_opened_is_noticed() {
+        use std::cell::Cell;
+
+        let chosen = DiskInfo {
+            id: "3".into(),
+            path: "three".into(),
+            length: 1 << 30,
+            sector_size: 512,
+            physical_sector_size: 4096,
+            model: "Console drive".into(),
+            serial: "A1".into(),
+            bus: "USB".into(),
+            removable: true,
+            has_volumes: false,
+            is_system: false,
+        };
+        let other = DiskInfo {
+            serial: "B2".into(),
+            ..chosen.clone()
+        };
+        let mounted = DiskInfo {
+            has_volumes: true,
+            ..chosen.clone()
+        };
+        let opens = Cell::new(0);
+        let open = |_: &DiskInfo| -> io::Result<Device> {
+            opens.set(opens.get() + 1);
+            Ok(std::sync::Arc::new(fx_core::device::MemoryDevice::new(512)))
+        };
+        let attempt = |first: Vec<DiskInfo>, then: Vec<DiskInfo>, writable: bool| {
+            let list = listing(first, then);
+            open_checked(&chosen, writable, false, &list, &|_| Ok(()), &open)
+                .err()
+                .map(|e| e.to_string())
+        };
+        let here = || vec![chosen.clone()];
+
+        assert_eq!(attempt(here(), here(), true), None);
+        // swapped or gone before it is opened: it isn't opened at all
+        opens.set(0);
+        assert!(attempt(vec![other.clone()], here(), true).unwrap().contains("changed"));
+        assert!(attempt(Vec::new(), here(), false).unwrap().contains("isn't connected"));
+        assert_eq!(opens.get(), 0);
+        // and afterwards, for reading as well as for writing
+        for writable in [false, true] {
+            assert!(
+                attempt(here(), vec![other.clone()], writable)
+                    .unwrap()
+                    .contains("changed")
+            );
+            assert!(attempt(here(), Vec::new(), writable).unwrap().contains("disappeared"));
+        }
+        // something mounted from it in the meantime stops a write and not a read
+        assert!(attempt(here(), vec![mounted.clone()], true).is_some());
+        assert_eq!(attempt(here(), vec![mounted.clone()], false), None);
+    }
+
     use super::*;
 
     fn disk(id: &str, path: &str, serial: &str, model: &str, bus: &str) -> DiskInfo {

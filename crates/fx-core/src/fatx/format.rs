@@ -102,7 +102,7 @@ pub fn format(
 
     // empty root directory: a cluster of 0xFF is "no entries"
     let root = vec![0xFFu8; geometry.cluster_size as usize];
-    device.write_at(offset + geometry.cluster_offset(1), &root)?;
+    device.write_at(offset + geometry.cluster_offset(1)?, &root)?;
     device.flush()?;
 
     if let Some(label) = options.label.as_deref().filter(|l| !l.is_empty()) {

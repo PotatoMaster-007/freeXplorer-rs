@@ -40,6 +40,7 @@ can also show what was deleted (`mount --deleted`, or *Show deleted files* in *M
 | [docs/BUILDING.md](docs/BUILDING.md) | what you need, how to build, install, run without root on Linux, check your build, GitHub Actions and troubleshooting |
 | [docs/COMPARISON.md](docs/COMPARISON.md) and [docs/es/COMPARATIVA.md](docs/es/COMPARATIVA.md) | whether it meets the standards, and comparison with Velocity-Next, free60, FATXplorer, FATX and the original, in English and Spanish |
 | [docs/GITHUB.md](docs/GITHUB.md) and [docs/es/GITHUB.md](docs/es/GITHUB.md) | how to work with the fork, enable Actions, sync upstream and publish releases |
+| [docs/V1_POLICIES.md](docs/V1_POLICIES.md) | confirmations, CLI and window parity, what writing guarantees |
 | `man freexplorer-rs`, `man freexplorer-rs-gui` | the same as manual pages ([man/](man/), in Spanish in [man/es/](man/es/)) |
 | [fuzz/README.md](fuzz/README.md) | the fuzz targets |
 | [PHYSICAL_DISK_TEST_PLAN.md](PHYSICAL_DISK_TEST_PLAN.md) and [PHYSICAL_DISK_TEST_PLAN.es.md](PHYSICAL_DISK_TEST_PLAN.es.md) | a cautious order for testing real drives, in English and Spanish |

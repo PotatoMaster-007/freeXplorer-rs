@@ -217,7 +217,12 @@ fn say_security(ctx: &mut Context, sector: &SecuritySector) {
             text.to_string()
         }
     };
+    // what the drive says about itself: nothing vouches for it, the signature included
     say!(ctx, "  security sector:");
+    say!(
+        ctx,
+        "    (as read from the drive, only the logo is checked against its hash)"
+    );
     say!(ctx, "    model     {}", shown(&sector.model));
     say!(ctx, "    firmware  {}", shown(&sector.firmware));
     say!(ctx, "    serial    {}", shown(&sector.serial));
@@ -363,6 +368,7 @@ fn security_json(sector: Option<SecuritySector>) -> Json {
         ("logo_hash", security::hex(&sector.logo_hash).into()),
         ("logo", logo),
         ("signature", security::hex(&sector.signature).into()),
+        ("signature_checked", false.into()),
     ])
 }
 
@@ -581,8 +587,8 @@ pub fn fsck(args: &[String], ctx: &mut Context) -> Outcome {
     let mut noticed = false;
     let repairs = session
         .volume
-        .repair(|proposal| answer(ctx, answers, proposal, &mut noticed), |_| {})?;
-    session.volume.flush()?;
+        .repair(|proposal| answer(ctx, answers, proposal, &mut noticed), |_| {});
+    let repairs = session.volume.finish_writes(repairs)?;
     show_repairs(ctx, &repairs);
 
     say!(ctx);
@@ -640,8 +646,8 @@ fn fsck_json(ctx: &mut Context, session: &mut Session, fix: bool, answers: Answe
                 applied
             },
             |_| {},
-        )?;
-        session.volume.flush()?;
+        );
+        let repairs = session.volume.finish_writes(repairs)?;
         Some(repairs)
     } else {
         None
@@ -661,6 +667,7 @@ fn fsck_json(ctx: &mut Context, session: &mut Session, fix: bool, answers: Answe
         Json::Object(vec![
             ("fixed", r.fixed.into()),
             ("declined", r.declined.into()),
+            ("not_offered", r.not_offered.into()),
             ("freed_clusters", r.freed_clusters.into()),
             ("moved_clusters", r.moved_clusters.into()),
             ("moved_files", r.moved_files.into()),

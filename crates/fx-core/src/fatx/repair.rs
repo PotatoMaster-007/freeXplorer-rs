@@ -40,6 +40,8 @@ pub(super) const MAX_FINDINGS: usize = 5000;
 
 /// How many times it looks again. Each round only goes on if the one before changed something.
 const MAX_ROUNDS: usize = 8;
+/// The most looks at a volume that has more problems than fit in one.
+const MAX_BATCHES: usize = 256;
 
 /// How a chain stopped being one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -116,7 +118,7 @@ pub(super) enum Problem {
 }
 
 impl Problem {
-    fn tag(&self) -> &'static str {
+    pub(super) fn tag(&self) -> &'static str {
         match self {
             Problem::UnreadableFolder { .. } => "unreadable-folder",
             Problem::FolderWithoutCluster => "folder-without-cluster",
@@ -233,6 +235,8 @@ pub struct Repairs {
     pub freed_clusters: u64,
     /// Things that came up and the reason something couldn't be done.
     pub notes: Vec<String>,
+    /// Problems that were never offered because there were too many. Also said in `notes`.
+    pub not_offered: u64,
 }
 
 enum Outcome {
@@ -303,8 +307,10 @@ impl FatxVolume {
         out.before = analysis.report.clone();
 
         let mut rounds = 0;
+        let mut batches = 0;
         loop {
             let findings = std::mem::take(&mut analysis.findings);
+            let turned_down = refused.len();
             let mut changed = false;
             for finding in &findings {
                 let key = (finding.path.clone(), finding.what.tag());
@@ -322,18 +328,32 @@ impl FatxVolume {
                     }
                 }
             }
-            if !changed {
+            // With more problems than one look holds, turning some down makes room for others.
+            let more = analysis.omitted > 0;
+            if !changed && !(more && refused.len() > turned_down) {
                 break;
             }
             self.flush()?;
             // what was fixed shows what is left, so look again
-            analysis = self.analyse(&mut status)?;
-            rounds += 1;
-            if rounds >= MAX_ROUNDS {
+            analysis = self.analyse_skipping(&mut status, &refused)?;
+            batches += 1;
+            // going through a long list isn't the same as fixes that don't take
+            if !more {
+                rounds += 1;
+            }
+            if rounds >= MAX_ROUNDS || batches >= MAX_BATCHES {
                 out.notes
                     .push("stopped after several rounds of repairs, run it again to see if there is more".into());
                 break;
             }
+        }
+        // empty when everything was gone through
+        out.not_offered = analysis.findings.len() as u64 + analysis.omitted;
+        if analysis.omitted > 0 {
+            out.notes.push(format!(
+                "{} problems weren't gone through because there are too many at once, run the repair again",
+                out.not_offered
+            ));
         }
 
         if analysis.report.errors() == 0 {
@@ -756,7 +776,7 @@ impl FatxVolume {
         let mut bad = Vec::new();
         'clusters: for cluster in self.folder_clusters(dir) {
             self.device
-                .read_at(self.geometry.cluster_offset(cluster), &mut buffer)?;
+                .read_at(self.geometry.cluster_offset(cluster)?, &mut buffer)?;
             for i in 0..self.entries_per_cluster {
                 let len = buffer[i * ENTRY_SIZE];
                 if len == 0x00 || len == 0xFF {
@@ -801,7 +821,7 @@ impl FatxVolume {
         let mut at = 0;
         while at < raw.bad.len() {
             let cluster = raw.bad[at].0;
-            let offset = self.geometry.cluster_offset(cluster);
+            let offset = self.geometry.cluster_offset(cluster)?;
             self.device.read_at(offset, &mut buffer)?;
             while at < raw.bad.len() && raw.bad[at].0 == cluster {
                 buffer[raw.bad[at].1 * ENTRY_SIZE] = 0xE5;
@@ -821,7 +841,7 @@ impl FatxVolume {
         let cluster = clusters[at / self.entries_per_cluster];
         let slot = at % self.entries_per_cluster;
         self.device.write_at(
-            self.geometry.cluster_offset(cluster) + (slot * ENTRY_SIZE) as u64,
+            self.geometry.cluster_offset(cluster)? + (slot * ENTRY_SIZE) as u64,
             &[0xFF],
         )?;
         self.nodes[dir.0].children = None;
@@ -994,8 +1014,8 @@ impl FatxVolume {
         }
         let mut buffer = vec![0u8; self.geometry.cluster_size as usize];
         for (&from, &to) in tail.iter().zip(&fresh) {
-            self.device.read_at(self.geometry.cluster_offset(from), &mut buffer)?;
-            self.device.write_at(self.geometry.cluster_offset(to), &buffer)?;
+            self.device.read_at(self.geometry.cluster_offset(from)?, &mut buffer)?;
+            self.device.write_at(self.geometry.cluster_offset(to)?, &buffer)?;
         }
         self.fat.flush()?;
         self.device.flush()?;
@@ -1183,6 +1203,8 @@ impl FatxVolume {
             // a chain that ended by itself may have done so with a mark a console doesn't take
             if piece.cut || self.fat.get(piece.last)? != eoc {
                 self.set_fat(piece.last, eoc)?;
+                // the end of the chain before the entry, or the file would run into the next one
+                self.barrier()?;
             }
             let mut node = Node::new(&format!("{RESCUED_PREFIX}{number:03}"), Attributes::NONE);
             node.first_cluster = piece.first;

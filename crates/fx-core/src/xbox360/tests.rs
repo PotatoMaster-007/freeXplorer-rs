@@ -1132,7 +1132,7 @@ fn an_odd_root_with_nothing_to_lose_or_something_to_repair_is_left_writable() {
     formatter::format(&device, &["content"], &HddFormatOptions::default(), |_, _| {}).unwrap();
     let root_at = {
         let volume = content_of(&device);
-        layout::CONTENT_OFFSET + volume.geometry().cluster_offset(1)
+        layout::CONTENT_OFFSET + volume.geometry().cluster_offset(1).unwrap()
     };
     // a blank drive whose root was never filled in
     memory.write_at(root_at, &[0; 0x4000]).unwrap();

@@ -102,7 +102,7 @@ fn the_root_directory_cluster_starts_empty() {
     let geometry = format(&device, 0, device.len(), &FormatOptions::default(), |_| {}).unwrap();
     let root = read_vec(
         device.as_ref(),
-        geometry.cluster_offset(1),
+        geometry.cluster_offset(1).unwrap(),
         geometry.cluster_size as usize,
     )
     .unwrap();
@@ -671,13 +671,12 @@ fn read_only_file_attributes_block_content_changes_but_can_be_cleared() {
     volume.write(file, 0, b"keep me").unwrap();
     volume.set_attributes(file, Attributes::READ_ONLY).unwrap();
 
-    assert_eq!(kind(volume.write(file, 0, b"overwrite")), ErrorKind::ReadOnly);
-    assert_eq!(kind(volume.set_length(file, 0)), ErrorKind::ReadOnly);
-    assert_eq!(kind(volume.delete(file)), ErrorKind::ReadOnly);
-    assert_eq!(
-        kind(volume.rename(file, root, "renamed.bin", false)),
-        ErrorKind::ReadOnly
-    );
+    // the entry's own attribute is told apart from a volume that is only open for reading
+    let protected = ErrorKind::AttributeReadOnly;
+    assert_eq!(kind(volume.write(file, 0, b"overwrite")), protected);
+    assert_eq!(kind(volume.set_length(file, 0)), protected);
+    assert_eq!(kind(volume.delete(file)), protected);
+    assert_eq!(kind(volume.rename(file, root, "renamed.bin", false)), protected);
 
     volume.set_attributes(file, Attributes::NONE).unwrap();
     volume.write(file, 0, b"changed").unwrap();
@@ -733,11 +732,13 @@ fn fsck_does_not_release_orphans_when_ownership_is_uncertain() {
     let two = volume.create_file(root, "two.bin").unwrap();
     volume.write(one, 0, &[0x11; 1024]).unwrap();
     volume.write(two, 0, &[0x22; 1024]).unwrap();
+    // the entries are about to be changed on the drive, so they have to be there
+    volume.flush().unwrap();
 
     let shared_cluster = volume.info(one).first_cluster;
     let now_orphaned_cluster = volume.info(two).first_cluster;
     let two_slot = volume.nodes[two.0].slot;
-    let two_entry = volume.slot_offset(root, two_slot);
+    let two_entry = volume.slot_offset(root, two_slot).unwrap();
     // XTAF stores the cluster number in big-endian order. Point two.bin at one.bin's
     // cluster, leaving its former cluster allocated but without an owner.
     device
@@ -765,9 +766,10 @@ fn fsck_does_not_free_clusters_hidden_by_an_invalid_directory_entry() {
     let root = volume.root();
     let file = volume.create_file(root, "hidden.bin").unwrap();
     volume.write(file, 0, &[0x5A; 1024]).unwrap();
+    volume.flush().unwrap();
     let first_cluster = volume.info(file).first_cluster;
     let slot = volume.nodes[file.0].slot;
-    let entry = volume.slot_offset(root, slot);
+    let entry = volume.slot_offset(root, slot).unwrap();
     // A non-deleted entry with an impossible name length must make the directory unreadable,
     // not disappear from fsck's ownership walk as if it were a deleted slot.
     device.write_at(entry, &[0xFE]).unwrap();
@@ -800,7 +802,7 @@ fn directories_beyond_the_console_entry_limit_are_rejected_while_loading() {
     for cluster in clusters {
         volume
             .device
-            .write_at(volume.geometry.cluster_offset(cluster), &deleted_slots)
+            .write_at(volume.geometry.cluster_offset(cluster).unwrap(), &deleted_slots)
             .unwrap();
     }
     volume.nodes[dir.0].children = None;
@@ -1500,6 +1502,470 @@ fn what_was_flushed_survives_a_cut_that_loses_later_writes_in_any_order() {
     );
 }
 
+/// Every state a drive with a write cache can be left in by a power cut: all that was written
+/// before some flush, and of what was written between that flush and the next, any part, with
+/// the longer writes possibly only half there. `look` is given each of them.
+///
+/// Writes to the same place keep their order, as they do in a cache.
+fn every_cut(
+    image: &Arc<MemoryDevice>,
+    live: &JournalDevice,
+    rng: &mut Rng,
+    tries: usize,
+    mut look: impl FnMut(&Arc<MemoryDevice>, usize),
+) -> usize {
+    let writes = live.writes.lock().unwrap().clone();
+    let mut ends = live.barriers.lock().unwrap().clone();
+    ends.push(writes.len());
+    ends.dedup();
+    let put = |offset: u64, bytes: &[u8]| image.write_at(offset, bytes).unwrap();
+    let mut start = 0;
+    let mut epochs = 0;
+    for end in ends {
+        if end == start {
+            continue;
+        }
+        epochs += 1;
+        // the first try keeps only the last write, the hardest case when one depends on others
+        for round in 0..tries {
+            let chosen: Vec<usize> = (start..end)
+                .filter(|&i| if round == 0 { i + 1 == end } else { rng.below(2) == 0 })
+                .collect();
+            let mut undo = Vec::new();
+            for &i in &chosen {
+                let (offset, bytes) = &writes[i];
+                let length = if bytes.len() > 512 && rng.below(4) == 0 {
+                    rng.range(1, bytes.len() / 512) * 512
+                } else {
+                    bytes.len()
+                };
+                undo.push((*offset, read_vec(image.as_ref(), *offset, length).unwrap()));
+                put(*offset, &bytes[..length]);
+            }
+            look(image, epochs);
+            for (offset, bytes) in undo.iter().rev() {
+                put(*offset, bytes);
+            }
+        }
+        for (offset, bytes) in &writes[start..end] {
+            put(*offset, bytes);
+        }
+        start = end;
+    }
+    epochs
+}
+
+/// A volume small enough that clusters are used again and again.
+fn small_image() -> Arc<MemoryDevice> {
+    let device = Arc::new(MemoryDevice::new(3 << 20));
+    let shared: Device = device.clone();
+    format(
+        &shared,
+        0,
+        device.len(),
+        &FormatOptions {
+            volume_id: Some(1),
+            ..Default::default()
+        },
+        |_| {},
+    )
+    .unwrap();
+    device
+}
+
+/// Whatever a power cut leaves of what wasn't flushed yet, the volume opens and has no damage:
+/// at most leaked clusters, chains longer than their file, and two entries with one name.
+#[test]
+fn no_cut_between_two_flushes_damages_the_volume() {
+    for seed in 1..=6u64 {
+        let live = Arc::new(JournalDevice::new(small_image()));
+        {
+            let shared: Device = live.clone();
+            let mut volume = FatxVolume::open(shared, true).unwrap();
+            let mut m = model::Model::new();
+            let mut rng = Rng::new(seed);
+            for _ in 0..220 {
+                // no moves between folders: those can't be made of one write, see the next test
+                model::step(&mut volume, &mut m, &mut rng, false, 250_000);
+                if rng.below(12) == 0 {
+                    volume.flush().unwrap();
+                }
+            }
+            volume.flush().unwrap();
+        }
+
+        let mut rng = Rng::new(seed + 500);
+        let mut states = 0;
+        let epochs = every_cut(&small_image(), &live, &mut rng, 4, |image, epoch| {
+            states += 1;
+            let shared: Device = image.clone();
+            let mut seen = FatxVolume::open(shared, false).unwrap();
+            let report = seen.check(false, |_| {}).unwrap();
+            let errors: Vec<&str> = report
+                .issues
+                .iter()
+                .filter(|i| i.severity == Severity::Error)
+                .map(|i| i.message.as_str())
+                .collect();
+            assert!(errors.is_empty(), "seed {seed}, after flush {epoch}: {errors:?}");
+        });
+        assert!(epochs > 30, "only {epochs} flushes, which says little");
+        assert_eq!(states, epochs * 4);
+    }
+}
+
+/// A move between folders writes the new entry and then retires the old one, with a flush in
+/// between. A cut can leave the file in both places, which `fsck` reports, but never in neither.
+#[test]
+fn a_cut_during_a_move_never_loses_the_file() {
+    let data = random_bytes(150_000, 7);
+    let image = small_image();
+    let setup = |device: Device| {
+        let mut volume = FatxVolume::open(device, true).unwrap();
+        let from = volume.create_directory(volume.root(), "from").unwrap();
+        volume.create_directory(volume.root(), "to").unwrap();
+        let file = volume.create_file(from, "a.bin").unwrap();
+        volume.write(file, 0, &data).unwrap();
+        volume.flush().unwrap();
+    };
+    setup(image.clone());
+    let replica = small_image();
+    setup(replica.clone());
+    let live = Arc::new(JournalDevice::new(image));
+    {
+        let shared: Device = live.clone();
+        let mut volume = FatxVolume::open(shared, true).unwrap();
+        let file = volume.resolve("from\\a.bin").unwrap();
+        let to = volume.resolve("to").unwrap();
+        volume.rename(file, to, "b.bin", false).unwrap();
+        volume.flush().unwrap();
+    }
+
+    every_cut(&replica, &live, &mut Rng::new(3), 8, |image, epoch| {
+        let shared: Device = image.clone();
+        let mut seen = FatxVolume::open(shared, false).unwrap();
+        let mut found = 0;
+        for path in ["from\\a.bin", "to\\b.bin"] {
+            if let Some(node) = seen.find(path).unwrap() {
+                assert!(read_all(&mut seen, node) == data, "after flush {epoch}: {path} differs");
+                found += 1;
+            }
+        }
+        assert!(found >= 1, "after flush {epoch}: the file is in neither folder");
+    });
+}
+
+/// The entry of a file that grew waits for the next flush. Nothing that reads folders from the
+/// drive again may be fooled by that into taking its clusters for leaked ones.
+#[test]
+fn checking_before_a_flush_frees_nothing_of_a_file_that_just_grew() {
+    let (device, mut volume) = create_default();
+    let root = volume.root();
+    let file = volume.create_file(root, "new.bin").unwrap();
+    let data = random_bytes(200_000, 11);
+    volume.write(file, 0, &data).unwrap();
+
+    let report = volume.check(true, |_| {}).unwrap();
+    assert_eq!((report.errors(), report.orphan_clusters), (0, 0));
+
+    let mut volume = reopen(&device, volume);
+    let file = volume.resolve("new.bin").unwrap();
+    assert_eq!(read_all(&mut volume, file), data);
+    assert_clean(&mut volume);
+}
+
+/// A lot of growth doesn't wait for a flush: what a power cut can take is bounded.
+#[test]
+fn entries_are_written_by_themselves_once_enough_is_waiting() {
+    let (device, mut volume) = create(128 << 20, 0x20, Flavor::Xbox360);
+    let root = volume.root();
+    let file = volume.create_file(root, "long.bin").unwrap();
+    let chunk = vec![7u8; 1 << 20];
+    for n in 0..40u64 {
+        volume.write(file, n << 20, &chunk).unwrap();
+    }
+    // a second look at the same drive, without the first one having flushed
+    let shared: Device = device.clone();
+    let mut other = FatxVolume::open(shared, false).unwrap();
+    let seen = other.resolve("long.bin").unwrap();
+    assert_eq!(other.info(seen).size, 32 << 20);
+}
+
+/// What one `flush` costs: a barrier for what entries depend on, and one at the end. Small
+/// writes to a file that grows ask for none of their own.
+#[test]
+fn writing_a_file_in_pieces_does_not_flush_for_each_piece() {
+    let live = Arc::new(JournalDevice::new(fresh_image()));
+    let shared: Device = live.clone();
+    let mut volume = FatxVolume::open(shared, true).unwrap();
+    let file = volume.create_file(volume.root(), "pieces.bin").unwrap();
+    let before = live.barriers.lock().unwrap().len();
+    for n in 0..100u64 {
+        volume.write(file, n * 40_000, &[1u8; 40_000]).unwrap();
+    }
+    assert_eq!(live.barriers.lock().unwrap().len(), before);
+    volume.flush().unwrap();
+    let asked = live.barriers.lock().unwrap().len() - before;
+    assert!((1..=4).contains(&asked), "{asked} flushes");
+}
+
+#[test]
+fn problems_past_the_limit_are_reached_when_the_first_ones_are_turned_down() {
+    let (device, mut volume) = create(512 << 20, 0x20, Flavor::Xbox360);
+    let root = volume.root();
+    let mut files = Vec::new();
+    for d in 0..2 {
+        let folder = volume.create_directory(root, &format!("d{d}")).unwrap();
+        for f in 0..2600 {
+            files.push(volume.create_file(folder, &format!("f{f}")).unwrap());
+        }
+    }
+    volume.flush().unwrap();
+    // every one of them claims a byte it has no cluster for
+    for &file in &files {
+        let node = &volume.nodes[file.0];
+        let (folder, slot) = (node.parent.unwrap(), node.slot);
+        let at = volume.slot_offset(folder, slot).unwrap();
+        volume.device.write_at(at + 48, &1u32.to_be_bytes()).unwrap();
+    }
+    let mut volume = reopen(&device, volume);
+
+    let limit = super::repair::MAX_FINDINGS;
+    assert!(files.len() > limit);
+    let mut offered = 0;
+    let repairs = volume
+        .repair(
+            |_| {
+                offered += 1;
+                offered > limit
+            },
+            |_| {},
+        )
+        .unwrap();
+    assert_eq!(offered, files.len());
+    assert_eq!(repairs.declined, limit as u64);
+    assert_eq!(repairs.fixed, (files.len() - limit) as u64);
+    assert_eq!(repairs.not_offered, 0);
+    assert_eq!(repairs.after.errors(), limit);
+}
+
+/// A drive that fails one read, write or flush, and either goes on working or doesn't.
+struct Faulty {
+    inner: Arc<MemoryDevice>,
+    /// counts reads, or writes and flushes
+    on_reads: bool,
+    seen: std::sync::atomic::AtomicUsize,
+    fail_at: usize,
+    stays_gone: bool,
+}
+
+impl Faulty {
+    fn step(&self, reading: bool) -> std::io::Result<()> {
+        use std::sync::atomic::Ordering;
+        let failed = std::io::Error::other("the drive failed");
+        if reading != self.on_reads {
+            // one that is gone for good is gone for everything
+            let gone = self.stays_gone && self.seen.load(Ordering::SeqCst) > self.fail_at;
+            return if gone { Err(failed) } else { Ok(()) };
+        }
+        let n = self.seen.fetch_add(1, Ordering::SeqCst);
+        if n == self.fail_at || (self.stays_gone && n > self.fail_at) {
+            return Err(failed);
+        }
+        Ok(())
+    }
+
+    fn was_reached(&self) -> bool {
+        self.seen.load(std::sync::atomic::Ordering::SeqCst) > self.fail_at
+    }
+}
+
+impl BlockDevice for Faulty {
+    fn name(&self) -> &str {
+        "faulty"
+    }
+    fn len(&self) -> u64 {
+        self.inner.len()
+    }
+    fn can_write(&self) -> bool {
+        true
+    }
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> std::io::Result<()> {
+        self.step(true)?;
+        self.inner.read_at(offset, buf)
+    }
+    fn write_at(&self, offset: u64, data: &[u8]) -> std::io::Result<()> {
+        self.step(false)?;
+        self.inner.write_at(offset, data)
+    }
+    fn flush(&self) -> std::io::Result<()> {
+        self.step(false)
+    }
+}
+
+/// Runs `job` on copies of `image` with every operation failing in turn, and hands each drive
+/// that is left to `after`. Says how many there were.
+fn with_every_failure(
+    image: &Arc<MemoryDevice>,
+    mut job: impl FnMut(&mut FatxVolume),
+    mut after: impl FnMut(&Arc<MemoryDevice>, String),
+) -> usize {
+    let bytes = read_vec(image.as_ref(), 0, image.len() as usize).unwrap();
+    let mut tried = 0;
+    for on_reads in [false, true] {
+        for stays_gone in [false, true] {
+            for fail_at in 0.. {
+                let copy = Arc::new(MemoryDevice::new(image.len()));
+                copy.write_at(0, &bytes).unwrap();
+                let faulty = Arc::new(Faulty {
+                    inner: copy.clone(),
+                    on_reads,
+                    seen: Default::default(),
+                    fail_at,
+                    stays_gone,
+                });
+                let shared: Device = faulty.clone();
+                // dropped afterwards, which tries to save what it can, as the program would
+                if let Ok(mut volume) = FatxVolume::open(shared, true) {
+                    job(&mut volume);
+                }
+                if !faulty.was_reached() {
+                    break;
+                }
+                tried += 1;
+                after(
+                    &copy,
+                    format!("reads: {on_reads}, gone: {stays_gone}, operation {fail_at}"),
+                );
+            }
+        }
+    }
+    tried
+}
+
+fn healthy(device: &Arc<MemoryDevice>) -> FatxVolume {
+    let shared: Device = device.clone();
+    FatxVolume::open(shared, true).unwrap()
+}
+
+fn content_of(volume: &mut FatxVolume, path: &str) -> Option<Vec<u8>> {
+    let node = volume.find(path).unwrap()?;
+    Some(read_all(volume, node))
+}
+
+#[test]
+fn a_repair_that_the_drive_fails_in_can_be_run_again() {
+    let image = small_image();
+    let (kept, first) = (random_bytes(40_000, 41), random_bytes(40_000, 42));
+    {
+        let mut volume = healthy(&image);
+        let root = volume.root();
+        let folder = volume.create_directory(root, "d").unwrap();
+        let mut made = Vec::new();
+        for (name, data) in [
+            ("a", &first),
+            ("b", &first),
+            ("c", &first),
+            ("keep", &kept),
+            ("e", &first),
+        ] {
+            let file = volume.create_file(folder, name).unwrap();
+            volume.write(file, 0, data).unwrap();
+            made.push(file);
+        }
+        volume.flush().unwrap();
+        // b runs into a's clusters, c says it is longer than it is, e is named like a, and a
+        // cluster that belongs to nothing is marked as used
+        let second_of_a = volume.fat.get(volume.nodes[made[0].0].first_cluster).unwrap();
+        let entry = |volume: &mut FatxVolume, id: NodeId| {
+            let (folder, slot) = (volume.nodes[id.0].parent.unwrap(), volume.nodes[id.0].slot);
+            volume.slot_offset(folder, slot).unwrap()
+        };
+        let at = entry(&mut volume, made[1]);
+        volume.device.write_at(at + 44, &second_of_a.to_be_bytes()).unwrap();
+        let at = entry(&mut volume, made[2]);
+        volume.device.write_at(at + 48, &900_000u32.to_be_bytes()).unwrap();
+        let at = entry(&mut volume, made[4]);
+        volume.device.write_at(at + 2, b"a").unwrap();
+        volume.device.write_at(at, &[1]).unwrap();
+        let spare = volume.geometry.cluster_count;
+        volume.fat.set(spare, volume.geometry.end_of_chain()).unwrap();
+        volume.fat.flush().unwrap();
+    }
+    let damaged = healthy(&image).check(false, |_| {}).unwrap();
+    assert_eq!((damaged.errors(), damaged.warnings()), (2, 2), "{:?}", damaged.issues);
+
+    let accept = |proposal: &Proposal| !proposal.alternative;
+    let tried = with_every_failure(
+        &image,
+        |volume| {
+            let _ = volume.repair(accept, |_| {});
+        },
+        |left, when| {
+            let mut volume = healthy(left);
+            volume.repair(accept, |_| {}).unwrap_or_else(|e| panic!("{when}: {e}"));
+            let report = volume.check(false, |_| {}).unwrap();
+            assert_eq!(report.errors(), 0, "{when}: {:?}", report.issues);
+            assert_eq!(content_of(&mut volume, "d\\a").as_ref(), Some(&first), "{when}");
+            assert_eq!(content_of(&mut volume, "d\\keep").as_ref(), Some(&kept), "{when}");
+        },
+    );
+    assert!(tried > 40, "only {tried} places to fail at");
+}
+
+#[test]
+fn a_restore_that_the_drive_fails_in_can_be_run_again() {
+    let image = small_image();
+    let data: Vec<(&str, Vec<u8>)> = [("d\\x", 40_000), ("d\\y", 100), ("d\\sub\\in", 20_000)]
+        .into_iter()
+        .enumerate()
+        .map(|(i, (path, size))| (path, random_bytes(size, 50 + i as u64)))
+        .collect();
+    {
+        let mut volume = healthy(&image);
+        let root = volume.root();
+        let folder = volume.create_directory(root, "d").unwrap();
+        let sub = volume.create_directory(folder, "sub").unwrap();
+        for (path, bytes) in &data {
+            let (parent, name) = match path.strip_prefix("d\\sub\\") {
+                Some(name) => (sub, name),
+                None => (folder, &path[2..]),
+            };
+            let file = volume.create_file(parent, name).unwrap();
+            volume.write(file, 0, bytes).unwrap();
+        }
+        volume.flush().unwrap();
+        for path in ["d\\sub\\in", "d\\sub", "d\\x", "d\\y"] {
+            let node = volume.resolve(path).unwrap();
+            volume.delete(node).unwrap();
+        }
+    }
+
+    let restore_all = |volume: &mut FatxVolume| -> crate::Result<()> {
+        let found = volume.find_deleted(FindOptions::default())?;
+        let all: Vec<usize> = (0..found.entries.len()).collect();
+        // what was half way when the drive failed is found as uncertain the next time
+        volume.restore_deleted(&found, &all, RestoreOptions { uncertain: true }, |_, _| {})?;
+        Ok(())
+    };
+    let tried = with_every_failure(
+        &image,
+        |volume| {
+            let _ = restore_all(volume);
+        },
+        |left, when| {
+            let mut volume = healthy(left);
+            restore_all(&mut volume).unwrap_or_else(|e| panic!("{when}: {e}"));
+            let report = volume.check(false, |_| {}).unwrap();
+            assert_eq!(report.errors(), 0, "{when}: {:?}", report.issues);
+            for (path, bytes) in &data {
+                assert_eq!(content_of(&mut volume, path).as_ref(), Some(bytes), "{when}: {path}");
+            }
+        },
+    );
+    assert!(tried > 40, "only {tried} places to fail at");
+}
+
 /// A cut in the middle of a file write must not leave a directory entry pointing to an
 /// incomplete cluster chain. Lost clusters are acceptable warnings; structural errors are not.
 #[test]
@@ -1842,7 +2308,7 @@ mod repairs {
     fn forget(device: &Arc<MemoryDevice>, vol: &mut FatxVolume, id: NodeId) {
         vol.flush().unwrap();
         let parent = vol.nodes[id.0].parent.unwrap();
-        let at = vol.slot_offset(parent, vol.nodes[id.0].slot);
+        let at = vol.slot_offset(parent, vol.nodes[id.0].slot).unwrap();
         device.write_at(at, &[0xE5]).unwrap();
     }
 
@@ -2093,7 +2559,7 @@ mod repairs {
         let root = volume.root();
         let (hidden, _) = file_in(&mut volume, root, "hidden.bin", 1024, 9);
         let first = first_of(&volume, hidden);
-        let at = volume.slot_offset(root, volume.nodes[hidden.0].slot);
+        let at = volume.slot_offset(root, volume.nodes[hidden.0].slot).unwrap();
         volume.flush().unwrap();
         // an entry with an impossible name length makes the whole directory unreadable, and the
         // way out of that is turned down, so the error stays
@@ -2834,7 +3300,7 @@ mod repairs {
     fn spoil_name_length(device: &Arc<MemoryDevice>, vol: &mut FatxVolume, id: NodeId) {
         vol.flush().unwrap();
         let parent = vol.nodes[id.0].parent.unwrap();
-        let at = vol.slot_offset(parent, vol.nodes[id.0].slot);
+        let at = vol.slot_offset(parent, vol.nodes[id.0].slot).unwrap();
         device.write_at(at, &[0x90]).unwrap();
     }
 
@@ -2844,7 +3310,9 @@ mod repairs {
         vol.flush().unwrap();
         let mut bytes = random_bytes(CS, seed);
         bytes[0] = 0x90;
-        device.write_at(vol.geometry.cluster_offset(cluster), &bytes).unwrap();
+        device
+            .write_at(vol.geometry.cluster_offset(cluster).unwrap(), &bytes)
+            .unwrap();
     }
 
     /// The same over the first cluster of a folder.
@@ -3019,7 +3487,9 @@ mod repairs {
         let mut entry = [0u8; 64];
         entry[0] = 1;
         entry[2] = b'z';
-        device.write_at(vol.geometry.cluster_offset(spare), &entry).unwrap();
+        device
+            .write_at(vol.geometry.cluster_offset(spare).unwrap(), &entry)
+            .unwrap();
 
         let before = vol.check(false, |_| {}).unwrap();
         assert!(messages(&before).contains("more than 4096"), "{}", messages(&before));
@@ -3304,7 +3774,7 @@ mod undeleting {
     /// Where the entry of a file or folder starts on the device.
     fn entry_at(vol: &FatxVolume, id: NodeId) -> u64 {
         let parent = vol.nodes[id.0].parent.unwrap();
-        vol.slot_offset(parent, vol.nodes[id.0].slot)
+        vol.slot_offset(parent, vol.nodes[id.0].slot).unwrap()
     }
 
     /// Makes a file that is there own `cluster`, which was free. It goes in `parent`, which has to be
@@ -3702,6 +4172,92 @@ mod undeleting {
     }
 
     #[test]
+    fn a_list_of_deleted_files_is_only_good_for_the_volume_it_came_from() {
+        let (_, mut one) = small();
+        let (_, mut other) = create(16 << 20, 8, Flavor::Xbox360);
+        for volume in [&mut one, &mut other] {
+            let root = volume.root();
+            let file = volume.create_file(root, "gone.bin").unwrap();
+            volume.write(file, 0, b"gone").unwrap();
+            volume.delete(file).unwrap();
+        }
+        let found = one.find_deleted(FindOptions::default()).unwrap();
+        let options = RestoreOptions { uncertain: false };
+        let refused = other.restore_deleted(&found, &[0], options, |_, _| {});
+        assert!(refused.unwrap_err().to_string().contains("another volume"));
+        assert!(one.restore_deleted(&found, &[0], options, |_, _| {}).is_ok());
+    }
+
+    /// With `newer_first` the dates decide who gets contested clusters. Dates that are equal,
+    /// that can't be, or at the ends of what FATX writes must neither stop the search nor hand a
+    /// cluster to two files.
+    #[test]
+    fn newest_first_copes_with_dates_that_say_nothing() {
+        // packed FATX dates: all zeros, all ones, month 15 and day 0, and the same twice
+        for stamps in [
+            [0u32, 0],
+            [0xFFFF_FFFF, 0],
+            [0x01E0_0000, 0x7FFF_FFFF],
+            [0x5A21_6000; 2],
+        ] {
+            let (device, mut volume) = small();
+            let root = volume.root();
+            let mut entries = Vec::new();
+            for name in ["a.bin", "b.bin"] {
+                let file = volume.create_file(root, name).unwrap();
+                volume.write(file, 0, &random_bytes(2 * CS, 3)).unwrap();
+                volume.flush().unwrap();
+                let node = &volume.nodes[file.0];
+                let (parent, slot) = (node.parent.unwrap(), node.slot);
+                entries.push((file, volume.slot_offset(parent, slot).unwrap()));
+            }
+            let first = volume.info(entries[0].0).first_cluster;
+            for (file, _) in &entries {
+                volume.delete(*file).unwrap();
+            }
+            volume.flush().unwrap();
+            // both entries claim the same clusters and carry the dates being tried
+            for ((_, at), stamp) in entries.iter().zip(stamps) {
+                device.write_at(at + 0x2C, &first.to_be_bytes()).unwrap();
+                for field in [0x34, 0x38, 0x3C] {
+                    device.write_at(at + field, &stamp.to_be_bytes()).unwrap();
+                }
+            }
+
+            let mut volume = reopen(&device, volume);
+            let how = FindOptions {
+                newer_first: true,
+                ..FindOptions::default()
+            };
+            let found = volume.find_deleted(how).unwrap();
+            assert_eq!(found.entries.len(), 2, "{stamps:?}");
+            let (one, two) = (&found.entries[0], &found.entries[1]);
+            assert!(!one.clusters.is_empty() || !two.clusters.is_empty(), "{stamps:?}");
+            // when the dates can't choose, both may read the same clusters, and neither is sure
+            if one.clusters.iter().any(|c| two.clusters.contains(c)) {
+                for e in [one, two] {
+                    assert_eq!(e.chances, Recoverability::Contested, "{stamps:?}: {}", e.why);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_file_deleted_before_it_was_flushed_can_still_be_brought_back() {
+        let (device, mut volume) = small();
+        let root = volume.root();
+        let file = volume.create_file(root, "quick.bin").unwrap();
+        let data = random_bytes(3 * CS, 35);
+        volume.write(file, 0, &data).unwrap();
+        volume.delete(file).unwrap();
+
+        let (_, found) = found_after_reopening(&device, volume);
+        let e = entry(&found, "\\quick.bin");
+        assert_eq!(e.size, data.len() as u64);
+        assert_eq!(e.chances, Recoverability::Intact);
+    }
+
+    #[test]
     fn what_was_moved_leaves_no_deleted_copy_and_what_was_renamed_in_place_leaves_nothing() {
         let (device, mut volume) = small();
         let root = volume.root();
@@ -3760,7 +4316,7 @@ mod undeleting {
         volume.flush().unwrap();
         // a folder's cluster that still has bits of something that was written there before
         let root_cluster = volume.nodes[root.0].first_cluster;
-        let at = volume.geometry.cluster_offset(root_cluster);
+        let at = volume.geometry.cluster_offset(root_cluster).unwrap();
         let junk = random_bytes(CS - 256, 51);
         device.write_at(at + 256, &junk).unwrap();
         let mut volume = reopen(&device, volume);
@@ -4210,7 +4766,7 @@ mod undeleting {
         let cluster = volume.info(folder).first_cluster;
         volume.delete(folder).unwrap();
         device
-            .write_at(volume.geometry.cluster_offset(cluster), &random_bytes(CS, 81))
+            .write_at(volume.geometry.cluster_offset(cluster).unwrap(), &random_bytes(CS, 81))
             .unwrap();
         let (mut volume, found) = found_after_reopening(&device, volume);
         let report = restore(&mut volume, &found, &["\\saves"], true);
@@ -4321,7 +4877,7 @@ fn two_entries_with_the_same_name_are_reported_and_one_renamed() {
     volume.flush().unwrap();
 
     // only a damaged disk has this, so the second name is put on the volume by hand
-    let at = volume.geometry().cluster_offset(1) + 64 + 2;
+    let at = volume.geometry().cluster_offset(1).unwrap() + 64 + 2;
     device.write_at(at, b"SAVE.bin").unwrap();
     drop(volume);
 

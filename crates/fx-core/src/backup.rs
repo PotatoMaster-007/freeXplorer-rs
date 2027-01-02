@@ -137,18 +137,63 @@ pub fn bad_sectors_path(image: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// The line in a checksum file that says the image isn't whole.
+const INCOMPLETE_MARK: &str = "# FREEEXPLORER INCOMPLETE BACKUP";
+
+/// Puts `text` in place as the checksum file in one step, so that there is never a half written
+/// one and never a moment without the one that was there.
+pub(crate) fn write_checksum(checksum: &Path, text: &str) -> std::io::Result<()> {
+    write_checksum_bytes(checksum, text.as_bytes())
+}
+
+/// The same for any small file that has to be whole whenever it is there.
+pub(crate) fn write_checksum_bytes(checksum: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut temporary = checksum.as_os_str().to_os_string();
+    temporary.push(".new");
+    let temporary = PathBuf::from(temporary);
+    // one left by a run that was cut short. Removed and not reused, so a link is never followed
+    match fs::remove_file(&temporary) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    let mut file = OpenOptions::new().write(true).create_new(true).open(&temporary)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    drop(file);
+    fs::rename(&temporary, checksum)?;
+    sync_folder_of(checksum);
+    Ok(())
+}
+
+/// What a checksum file holds from the moment its image is begun until it is whole.
+pub(crate) fn incomplete_mark() -> String {
+    format!("{INCOMPLETE_MARK}\n")
+}
+
+/// Asks for the name of a new or renamed file to be made permanent too. Only Unix has a way of
+/// asking, and a file system that refuses is no reason to stop.
+fn sync_folder_of(path: &Path) {
+    #[cfg(unix)]
+    {
+        let folder = path.parent().filter(|p| !p.as_os_str().is_empty());
+        if let Ok(folder) = fs::File::open(folder.unwrap_or(Path::new("."))) {
+            let _ = folder.sync_all();
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
 /// An incomplete marker is kept in the checksum file as well as the human-readable report.
 /// This way moving or accidentally deleting only the report does not make a zero-filled image
-/// look like a complete backup to `restore`.
+/// look like a complete backup to `restore`. The marker is there from before the first byte of
+/// an image is written, so a backup or rescue that was cut short carries it too.
 pub fn is_incomplete_backup(image: &Path) -> bool {
     if bad_sectors_path(image).exists() {
         return true;
     }
     fs::read_to_string(checksum_path(image))
-        .map(|text| {
-            text.lines()
-                .any(|line| line.trim() == "# FREEEXPLORER INCOMPLETE BACKUP")
-        })
+        .map(|text| text.lines().any(|line| line.trim() == INCOMPLETE_MARK))
         .unwrap_or(false)
 }
 
@@ -438,6 +483,16 @@ pub fn create(
     let mut finished = false;
 
     let outcome = (|| -> Result<BackupResult> {
+        // The image is made at its full size, so one that was cut short can't be told from a
+        // whole one by looking at it. It is marked before it exists. create_new, so that a
+        // checksum belonging to something else is never replaced.
+        let mut mark = OpenOptions::new().write(true).create_new(true).open(&checksum)?;
+        checksum_created = true;
+        mark.write_all(incomplete_mark().as_bytes())?;
+        mark.sync_all()?;
+        drop(mark);
+        sync_folder_of(&checksum);
+
         // create_new, so a file that's already there is never touched
         let image = FileDevice::create_image(path, length, options.sparse)?;
         created = true;
@@ -496,18 +551,14 @@ pub fn create(
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        // Never overwrite a checksum that was already at this path. In particular, a
-        // failed backup must not delete or replace a sidecar belonging to another image.
-        let mut checksum_file = OpenOptions::new().write(true).create_new(true).open(&checksum)?;
-        checksum_created = true;
-        checksum_file.write_all(format!("{hash}  {name}\n").as_bytes())?;
+        // the mark made above gives way to the checksum
+        let mut sums = format!("{hash}  {name}\n");
         if !bad_ranges.is_empty() {
             // GNU sha256sum -c ignores comment lines, while freeXplorer can use this marker
             // to refuse restores even if the detailed .bad-sectors.txt report is moved away.
-            checksum_file.write_all(b"# FREEEXPLORER INCOMPLETE BACKUP\n")?;
+            sums.push_str(&incomplete_mark());
         }
-        checksum_file.sync_all()?;
-        drop(checksum_file);
+        write_checksum(&checksum, &sums)?;
         let absolute_path = std::path::absolute(path)?;
         finished = true;
         Ok(BackupResult {
@@ -548,7 +599,8 @@ pub fn restore(
     let report_path = bad_sectors_path(path);
     if is_incomplete_backup(path) && !options.allow_incomplete {
         return Err(Error::Backup(format!(
-            "{} marks this as an incomplete backup with unreadable ranges. Refusing to restore it; inspect the report (if present) and explicitly use --allow-incomplete only if you accept zero-filled data.",
+            "{} is marked as an incomplete backup: making it was cut short, or parts of the drive couldn't be read ({} lists them, if it is there). Refusing to restore it; explicitly use --allow-incomplete only if you accept zeros where data is missing.",
+            path.display(),
             report_path.display()
         )));
     }
@@ -695,6 +747,74 @@ mod tests {
         fn flush(&self) -> std::io::Result<()> {
             self.inner.flush()
         }
+    }
+
+    /// What a killed process or a power cut would leave behind is looked at while the copy runs.
+    #[test]
+    fn an_image_that_is_still_being_written_is_already_marked_incomplete() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("half.img");
+        let source = drive(8 << 20, 3);
+        let target = MemoryDevice::new(8 << 20);
+        let mut looks = 0;
+        let result = create(
+            &source,
+            &path,
+            &BackupOptions::default(),
+            &mut |_: &crate::copy::Progress| {
+                if looks == 0 {
+                    // full size already, so only the mark tells it from a whole one
+                    assert_eq!(fs::metadata(&path).unwrap().len(), 8 << 20);
+                    assert!(is_incomplete_backup(&path));
+                    assert!(read_checksum(&path).is_none());
+                    let refused = restore(
+                        &path,
+                        &target,
+                        RestoreOptions::default(),
+                        &mut NoProgress,
+                        &Cancel::new(),
+                    );
+                    assert!(refused.unwrap_err().to_string().contains("incomplete backup"));
+                }
+                looks += 1;
+            },
+            &Cancel::new(),
+        )
+        .unwrap();
+        assert!(looks > 0);
+        assert!(!is_incomplete_backup(&path));
+        assert_eq!(read_checksum(&path).as_deref(), Some(result.sha256.as_str()));
+        let sidecars = fs::read_dir(dir.path()).unwrap().count();
+        assert_eq!(sidecars, 2, "the image and its checksum, nothing left over");
+    }
+
+    #[test]
+    fn a_checksum_that_is_in_the_way_is_neither_replaced_nor_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("theirs.img");
+        fs::write(&path, b"somebody else's file").unwrap();
+        let source = drive(1 << 20, 3);
+        let made = create(
+            &source,
+            &path,
+            &BackupOptions::default(),
+            &mut NoProgress,
+            &Cancel::new(),
+        );
+        assert!(made.is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"somebody else's file");
+        assert!(!checksum_path(&path).exists(), "the mark made for this try is gone");
+
+        fs::write(checksum_path(&path), "kept\n").unwrap();
+        let made = create(
+            &source,
+            &path,
+            &BackupOptions::default(),
+            &mut NoProgress,
+            &Cancel::new(),
+        );
+        assert!(made.is_err());
+        assert_eq!(fs::read_to_string(checksum_path(&path)).unwrap(), "kept\n");
     }
 
     #[test]

@@ -118,8 +118,9 @@ impl FatxVolume {
             self.extend(id, 1)?;
             let blank = vec![0xFFu8; self.geometry.cluster_size as usize];
             self.device
-                .write_at(self.geometry.cluster_offset(self.nodes[id.0].first_cluster), &blank)?;
-            self.fat.flush()?;
+                .write_at(self.geometry.cluster_offset(self.nodes[id.0].first_cluster)?, &blank)?;
+            // the folder's cluster and its place in the table, before the entry that leads there
+            self.barrier()?;
         }
 
         self.attach(parent, id, slot)?;
@@ -146,14 +147,21 @@ impl FatxVolume {
             }
         }
 
+        // A deleted entry keeps what it said, and that is what a file is brought back from. So it
+        // has to say the truth about the file before it is marked.
+        if self.dirty.contains(&id) {
+            self.write_entry(id)?;
+        }
         self.detach(id)?;
         self.nodes[id.0].deleted = true;
         self.dirty.remove(&id);
+        self.unbarriered.remove(&id);
+        // the table is written at the next flush, and never before the entry's removal
         let first = self.nodes[id.0].first_cluster;
         self.free_chain(first)?;
         self.nodes[id.0].first_cluster = 0;
         self.nodes[id.0].map = None;
-        self.fat.flush()
+        Ok(())
     }
 
     /// Moves and/or renames. `replace_existing` only ever replaces a plain file.
@@ -225,6 +233,10 @@ impl FatxVolume {
             return self.write_entry(id);
         }
 
+        // the slot being left keeps what it says, so it has to be up to date, see `delete`
+        if self.dirty.contains(&id) {
+            self.write_entry(id)?;
+        }
         let slot = self.reserve_slot(new_parent)?;
         self.ensure_listing(old_parent)?;
         let old_slot = self.nodes[id.0].slot;
@@ -233,8 +245,10 @@ impl FatxVolume {
         self.nodes[id.0].name = new_name.to_string();
         self.attach(new_parent, id, slot)?;
 
-        // the new entry is on disk by now, so retire the old one
-        let offset = self.slot_offset(old_parent, old_slot);
+        // the new entry has to be on the drive before the old one is retired, or a cut could
+        // leave neither
+        self.device.flush()?;
+        let offset = self.slot_offset(old_parent, old_slot)?;
         self.device.write_at(offset, &[0xE5])?;
         let old_listing = self.nodes[old_parent.0].children.as_mut().unwrap();
         old_listing.slots[old_slot] = None;
@@ -251,7 +265,7 @@ impl FatxVolume {
         let keep = self.nodes[id.0].attributes.0 & (Attributes::DIRECTORY.0 | Attributes::VOLUME.0);
         let change = attributes.0 & !(Attributes::DIRECTORY.0 | Attributes::VOLUME.0);
         self.nodes[id.0].attributes = Attributes(keep | change);
-        self.write_entry(id)
+        self.write_entry_when_safe(id)
     }
 
     pub fn set_times(
@@ -276,6 +290,16 @@ impl FatxVolume {
         }
         if let Some(a) = accessed {
             node.accessed = time::encode(a, flavor);
+        }
+        self.write_entry_when_safe(id)
+    }
+
+    /// For a change to an entry that can wait: one whose file has grown is written with the
+    /// rest of it, instead of asking the drive to flush just for this.
+    fn write_entry_when_safe(&mut self, id: NodeId) -> Result<()> {
+        if self.unbarriered.contains(&id) {
+            self.dirty.insert(id);
+            return Ok(());
         }
         self.write_entry(id)
     }
@@ -366,7 +390,7 @@ impl FatxVolume {
         let mut buffer = vec![0u8; self.geometry.cluster_size as usize];
         'clusters: for &cluster in &listing.clusters.clone() {
             self.device
-                .read_at(self.geometry.cluster_offset(cluster), &mut buffer)?;
+                .read_at(self.geometry.cluster_offset(cluster)?, &mut buffer)?;
             for i in 0..self.entries_per_cluster {
                 let raw = &buffer[i * ENTRY_SIZE..(i + 1) * ENTRY_SIZE];
                 let len = raw[0];
@@ -454,11 +478,12 @@ impl FatxVolume {
         self.write_u32(&mut raw[0x3C..], node.accessed);
     }
 
-    pub(super) fn slot_offset(&self, directory: NodeId, slot: usize) -> u64 {
+    pub(super) fn slot_offset(&self, directory: NodeId, slot: usize) -> Result<u64> {
         let listing = self.listing(directory);
-        self.geometry
-            .cluster_offset(listing.clusters[slot / self.entries_per_cluster])
-            + (slot % self.entries_per_cluster) as u64 * ENTRY_SIZE as u64
+        let cluster = self
+            .geometry
+            .cluster_offset(listing.clusters[slot / self.entries_per_cluster])?;
+        Ok(cluster + (slot % self.entries_per_cluster) as u64 * ENTRY_SIZE as u64)
     }
 
     pub(super) fn write_entry(&mut self, id: NodeId) -> Result<()> {
@@ -468,10 +493,14 @@ impl FatxVolume {
             return Ok(());
         }
         self.ensure_listing(parent)?;
+        if self.unbarriered.contains(&id) {
+            self.barrier()?;
+        }
         let mut raw = [0u8; ENTRY_SIZE];
         self.build_entry(&self.nodes[id.0], &mut raw);
-        let offset = self.slot_offset(parent, self.nodes[id.0].slot);
+        let offset = self.slot_offset(parent, self.nodes[id.0].slot)?;
         self.device.write_at(offset, &raw)?;
+        self.dirty.remove(&id);
         Ok(())
     }
 
@@ -499,8 +528,9 @@ impl FatxVolume {
             self.extend(directory, 1)?;
             let added = self.nodes[directory.0].map.as_ref().unwrap().last_cluster();
             let blank = vec![0xFFu8; self.geometry.cluster_size as usize];
-            self.device.write_at(self.geometry.cluster_offset(added), &blank)?;
-            self.fat.flush()?;
+            self.device.write_at(self.geometry.cluster_offset(added)?, &blank)?;
+            // cleared and part of the folder before anything is put in it
+            self.barrier()?;
             self.nodes[directory.0].children.as_mut().unwrap().clusters.push(added);
         }
         Ok(slot)
@@ -535,16 +565,24 @@ impl FatxVolume {
         let capacity =
             (self.listing(directory).clusters.len() * self.entries_per_cluster).min(MAX_ENTRIES_PER_DIRECTORY);
         let mut sealed = 0;
+        let mut marked = false;
         for next in slot + 1..capacity {
-            let offset = self.slot_offset(directory, next);
+            let offset = self.slot_offset(directory, next)?;
             let mut marker = [0u8; 1];
             self.device.read_at(offset, &mut marker)?;
             match marker[0] {
                 0 | 0xFF => break,
                 0xE5 => {}
-                _ => self.device.write_at(offset, &[0xE5])?,
+                _ => {
+                    self.device.write_at(offset, &[0xE5])?;
+                    marked = true;
+                }
             }
             sealed += 1;
+        }
+        // before the entry that moves the end of the folder onto them
+        if marked {
+            self.device.flush()?;
         }
         Ok(sealed)
     }
@@ -554,7 +592,7 @@ impl FatxVolume {
         let parent = self.nodes[id.0].parent.expect("only the root has no parent");
         self.ensure_listing(parent)?;
         let slot = self.nodes[id.0].slot;
-        let offset = self.slot_offset(parent, slot);
+        let offset = self.slot_offset(parent, slot)?;
         self.device.write_at(offset, &[0xE5])?;
         let key = Listing::key(&self.nodes[id.0].name);
         let listing = self.nodes[parent.0].children.as_mut().unwrap();

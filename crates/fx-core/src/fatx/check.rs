@@ -100,6 +100,8 @@ pub(super) struct Analysis {
     pub(super) report: FsckReport,
     pub(super) owned: Owned,
     pub(super) findings: Vec<Finding>,
+    /// How many more there are than fit in `findings`.
+    pub(super) omitted: u64,
 }
 
 /// How a walk along one chain ended.
@@ -128,11 +130,10 @@ impl FatxVolume {
     pub(crate) fn root_looks_sane(&mut self) -> bool {
         let mut buffer = vec![0u8; self.geometry.cluster_size as usize];
         let root_cluster = self.nodes[self.root.0].first_cluster;
-        if self
-            .device
-            .read_at(self.geometry.cluster_offset(root_cluster), &mut buffer)
-            .is_err()
-        {
+        let Ok(at) = self.geometry.cluster_offset(root_cluster) else {
+            return false;
+        };
+        if self.device.read_at(at, &mut buffer).is_err() {
             return false;
         }
         for i in 0..self.entries_per_cluster {
@@ -169,10 +170,10 @@ impl FatxVolume {
         let root_cluster = self.nodes[self.root.0].first_cluster;
         let mut buffer = vec![0u8; self.geometry.cluster_size as usize];
         self.device
-            .read_at(self.geometry.cluster_offset(root_cluster), &mut buffer)?;
+            .read_at(self.geometry.cluster_offset(root_cluster)?, &mut buffer)?;
 
         let mut garbage = false;
-        for (i, e) in buffer.chunks_exact(64).enumerate() {
+        for (i, e) in buffer.as_chunks::<64>().0.iter().enumerate() {
             match e[0] {
                 0xFF => break,
                 0x00 => {
@@ -204,9 +205,9 @@ impl FatxVolume {
     pub(crate) fn root_has_entries(&mut self) -> bool {
         let root_cluster = self.nodes[self.root.0].first_cluster;
         let mut first = [0u8; 64];
-        self.device
-            .read_at(self.geometry.cluster_offset(root_cluster), &mut first)
-            .is_ok()
+        self.geometry
+            .cluster_offset(root_cluster)
+            .is_ok_and(|at| self.device.read_at(at, &mut first).is_ok())
             && matches!(first[0] as usize, 1..=name::MAX_LENGTH | 0xE5)
     }
 
@@ -267,7 +268,7 @@ impl FatxVolume {
     /// chain still has to be followed to list it; when that can't be done, its first cluster is
     /// read alone. Writes nothing.
     pub fn check_without_fat(&mut self, mut status: impl FnMut(&str)) -> Result<FsckReport> {
-        let mut report = self.analyse_tree(&mut status, false)?.report;
+        let mut report = self.analyse_tree(&mut status, false, HashSet::new())?.report;
         // what was listed from one cluster only mustn't pass for the whole folder afterwards
         for node in &mut self.nodes {
             node.map = None;
@@ -280,13 +281,36 @@ impl FatxVolume {
     /// Walks the whole tree, noting everything that doesn't add up and, for what can be put
     /// right, what a repair needs to know. Writes nothing.
     pub(super) fn analyse(&mut self, status: &mut impl FnMut(&str)) -> Result<Analysis> {
-        self.analyse_tree(status, true)
+        self.analyse_tree(status, true, HashSet::new())
     }
 
-    fn analyse_tree(&mut self, status: &mut impl FnMut(&str), fat: bool) -> Result<Analysis> {
+    /// `analyse` for a repair that has been turned down on some problems: those don't take up
+    /// room among the findings again, which lets the ones past the limit be reached.
+    pub(super) fn analyse_skipping(
+        &mut self,
+        status: &mut impl FnMut(&str),
+        skip: &HashSet<(String, &'static str)>,
+    ) -> Result<Analysis> {
+        self.analyse_tree(status, true, skip.clone())
+    }
+
+    fn analyse_tree(
+        &mut self,
+        status: &mut impl FnMut(&str),
+        fat: bool,
+        skip: HashSet<(String, &'static str)>,
+    ) -> Result<Analysis> {
+        // Folders are read again from the drive below, so whatever is waiting has to get there
+        // first. Without this a file that grew would look like it had its old size, and its
+        // clusters like they belonged to nothing.
+        self.publish()?;
+        self.fat.flush()?;
         let mut report = FsckReport::default();
         let mut owned = Owned::new(self.geometry.cluster_count);
-        let mut findings: Vec<Finding> = Vec::new();
+        let mut findings = Findings {
+            skip,
+            ..Findings::default()
+        };
 
         let root = self.root;
         let mut pending: Vec<NodeId> = vec![root];
@@ -569,7 +593,8 @@ impl FatxVolume {
         Ok(Analysis {
             report,
             owned,
-            findings,
+            findings: findings.list,
+            omitted: findings.omitted,
         })
     }
 
@@ -664,11 +689,25 @@ impl FatxVolume {
     }
 }
 
+/// The findings of one look at the volume.
+#[derive(Default)]
+struct Findings {
+    list: Vec<Finding>,
+    omitted: u64,
+    /// Path and kind of what was turned down before.
+    skip: HashSet<(String, &'static str)>,
+}
+
 /// A damaged disk can have millions of problems, a repair works through them a few thousand at
 /// a time and looks again.
-fn add_finding(findings: &mut Vec<Finding>, finding: Finding) {
-    if findings.len() < MAX_FINDINGS {
-        findings.push(finding);
+fn add_finding(findings: &mut Findings, finding: Finding) {
+    if !findings.skip.is_empty() && findings.skip.contains(&(finding.path.clone(), finding.what.tag())) {
+        return;
+    }
+    if findings.list.len() < MAX_FINDINGS {
+        findings.list.push(finding);
+    } else {
+        findings.omitted += 1;
     }
 }
 

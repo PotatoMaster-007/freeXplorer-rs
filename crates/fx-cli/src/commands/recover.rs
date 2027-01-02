@@ -73,6 +73,10 @@ pub fn recover(args: &[String], ctx: &mut Context) -> Outcome {
         size::format(session.partition.length())
     );
     let found = session.volume.find_deleted(how)?;
+    say!(
+        ctx,
+        "  note    this is worked out from what the deleted entries still say, the intact ones too: check what comes out"
+    );
     for note in &found.notes {
         say!(ctx, "  note    {note}");
     }
@@ -228,7 +232,8 @@ fn restore_in_place(
 
     let done = session
         .volume
-        .restore_deleted(found, &wanted, RestoreOptions { uncertain }, |_, _| {})?;
+        .restore_deleted(found, &wanted, RestoreOptions { uncertain }, |_, _| {});
+    let done = session.volume.finish_writes(done)?;
     for item in &done.items {
         let slash = if item.is_folder { "\\" } else { "" };
         match &item.skipped {

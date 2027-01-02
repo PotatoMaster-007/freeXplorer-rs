@@ -191,6 +191,15 @@ pub fn mount_with(
 pub const DRIVER_NAME: &str = sys::DRIVER_NAME;
 pub const DRIVER_PAGE: &str = sys::DRIVER_PAGE;
 
+/// Whether a name read from a drive can be shown in a folder listing. No program writes the
+/// ones that can't, but a damaged or made-up drive may have them, and one of them would make the
+/// system refuse the whole listing. It is left out, and `fsck` reports it.
+pub(crate) fn listable(name: &str) -> bool {
+    !matches!(name, "" | "." | "..") && !name.contains(['/', '\0']) && !(cfg!(windows) && name.contains('\\'))
+}
+
+/// A first look, before trying: the driver's files are there. It doesn't say that this user may
+/// mount or that the driver is running. The error from `mount` is the one that says so.
 pub fn driver_installed() -> bool {
     sys::driver_installed()
 }

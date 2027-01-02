@@ -223,6 +223,12 @@ fn restore_into(
                 size::format(length)
             );
         }
+        if backup::read_checksum(&full).is_none() {
+            say!(
+                ctx,
+                "WARNING: there is no checksum beside that file, so it can't be checked for damage, nor told whether it was ever finished."
+            );
+        }
         if !confirm(ctx, target, a.get("confirm"), a.has("yes")) {
             say!(ctx, "Not confirmed, nothing was changed.");
             return Ok(1);
@@ -265,7 +271,7 @@ fn restore_into(
     if fx_core::backup::is_incomplete_backup(file) {
         say!(
             ctx,
-            "WARNING: this backup was marked incomplete and restored only because --allow-incomplete was specified. Some source ranges contain zero-filled data."
+            "WARNING: this backup was marked incomplete and restored only because --allow-incomplete was specified. What was never copied or couldn't be read is zeros."
         );
     }
     if !result.checksum_file_used {

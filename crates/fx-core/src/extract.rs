@@ -32,10 +32,12 @@ pub struct Extracted {
     pub report: PathBuf,
 }
 
-/// A piece of a path as a name on this computer. A FATX name can't have a slash, but it can be
-/// made of dots, which would climb out of the folder, and Windows doesn't take names that end in
-/// a dot or a space, or ones that are devices.
-fn host_component(name: &str) -> String {
+/// A piece of a path as a name on this computer. A name can be made of dots, which would climb
+/// out of the folder, and Windows doesn't take names that end in a dot or a space, or ones that
+/// are devices. FATX doesn't allow slashes or colons, but what is read from a damaged or made-up
+/// drive may have them.
+pub(crate) fn host_component(name: &str) -> String {
+    let name = &name.replace(['/', '\\', ':', '\0'], "_");
     let trimmed = name.trim_end_matches(['.', ' ']);
     if trimmed.is_empty() {
         return format!("_{}_", name.replace(' ', "_"));
@@ -214,6 +216,8 @@ mod tests {
         assert_eq!(host_component("COM0"), "COM0");
         assert_eq!(host_component("CONSOLE"), "CONSOLE");
         assert_eq!(host_component("COM10"), "COM10");
+        assert_eq!(host_component("../../x"), ".._.._x");
+        assert_eq!(host_component("C:\\x"), "C__x");
     }
 
     #[test]

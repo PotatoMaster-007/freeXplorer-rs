@@ -716,6 +716,10 @@ pub fn check_discardable(path: &Path) -> std::result::Result<(), String> {
 pub fn discard(path: &Path) -> Result<()> {
     check_discardable(path).map_err(failed)?;
     fs::remove_file(path)?;
+    match fs::remove_file(crate::overlay::journal_path(path)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+        _ => {}
+    }
     Ok(())
 }
 

@@ -6,6 +6,21 @@ Esta revisión prepara la siguiente candidata del fork, **1.0.0-rc.4**. Las etiq
 
 Esta copia incorpora correcciones y mejoras al código fuente. No significa que se haya certificado el programa para todas las unidades físicas: nada se probó con un disco Xbox 360 real. Sí se ejecutaron, con Rust 1.100 en Linux, `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` y `cargo test --workspace`, y las tres pasan. Está declarado Rust 1.95 como versión mínima porque lo exige egui 0.37.
 
+## Auditoría externa: puntos P0, P1 y P2 (2 de enero de 2027)
+
+El detalle de cada punto, con lo que se hizo de otra forma y por qué, está en la lista de tareas de la auditoría. La versión sigue siendo `1.0.0-rc.4`. Nada se probó en un disco real; Windows y macOS no se ejecutaron.
+
+- **Orden de escritura.** El volumen pide a la unidad vaciar su caché entre las escrituras que dependen unas de otras. La entrada de un fichero que crece se escribe en el siguiente `flush`, al cerrarlo o cada 32 MiB. `fsync` en el montaje ahora sincroniza de verdad.
+- **Copias incompletas.** `backup` y `rescue` marcan la imagen como incompleta antes de escribirla y el checksum final la sustituye de forma atómica. Antes, una copia interrumpida quedaba con su tamaño completo y sin nada que lo advirtiera.
+- **Copiar al PC.** Fichero temporal y renombrado; no se siguen enlaces; los nombres de la unidad no pueden salirse de la carpeta.
+- **CLI.** Un interruptor ya no admite valor (`--yes=false` contaba como `--yes`), no se repiten opciones con valor y `rm` tiene `--dry-run`.
+- **Discos físicos.** Las tres plataformas comprueban el disco antes y después de abrirlo, y el ayudante de Linux usa la misma comprobación.
+- **`.fxdiff`.** Lo que se reescribe pasa por un diario (`.fxdiff.journal`) antes de cambiar el registro.
+- **Reparar y recuperar.** Los problemas por encima de 5000 ya se alcanzan; un `restore` interrumpido se puede terminar con `--uncertain`.
+- **Montaje.** Error de permiso (y no de solo lectura) para ficheros con el atributo; WinFsp ya no dice haber guardado permisos; los nombres imposibles no impiden listar la carpeta.
+
+Cambios de comportamiento que conviene saber: copiar muchos ficheros pequeños es más lento; `rm` y `truncate` escriben la FAT en el siguiente `flush`; las órdenes que antes aceptaban `--bandera=valor` ahora fallan.
+
 ## Cambios de 1.0.0-rc.4 (29 de diciembre de 2026)
 
 - **Bad Storage:** un disco formateado para Bad Storage (marca `BSTORAGE` en `content` + 0x858, clúster raíz 0) ahora se lee

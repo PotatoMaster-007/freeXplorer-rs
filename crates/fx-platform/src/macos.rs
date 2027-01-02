@@ -38,47 +38,38 @@ pub fn list_disks() -> Vec<DiskInfo> {
 }
 
 pub fn open_disk(disk: &DiskInfo, writable: bool, allow_pc_disk: bool) -> io::Result<Device> {
-    let now = list_disks().into_iter().find(|d| d.id == disk.id).ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::NotFound,
-            format!("Disk {} isn't connected any more.", disk.id),
-        )
-    })?;
-    crate::validate_open(disk, &now, writable, allow_pc_disk)?;
     // macOS won't let anything write to a disk that has volumes mounted from it
-    if writable && now.has_volumes {
-        let unmounted = Command::new("diskutil")
-            .args(["unmountDisk", &format!("/dev/{}", now.id)])
-            .output()
-            .is_ok_and(|o| o.status.success());
-        if !unmounted {
-            return Err(io::Error::other(format!(
-                "Disk {} is in use and macOS wouldn't let go of it. Unmount its volumes and try again.",
-                now.id
-            )));
-        }
-    }
-    let opened = open_raw(&now.path, &format!("disk {}", now.id), now.length, now.sector_size, writable, |_| {}).map_err(|e| {
-        if e.kind() == io::ErrorKind::PermissionDenied {
-            io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                format!(
-                    "macOS won't let this program open {}. Run it with sudo, and give your terminal Full Disk Access in System Settings > Privacy & Security.",
+    let unmount = |now: &DiskInfo| {
+        if writable && now.has_volumes {
+            let unmounted = Command::new("diskutil")
+                .args(["unmountDisk", &format!("/dev/{}", now.id)])
+                .output()
+                .is_ok_and(|o| o.status.success());
+            if !unmounted {
+                return Err(io::Error::other(format!(
+                    "Disk {} is in use and macOS wouldn't let go of it. Unmount its volumes and try again.",
                     now.id
-                ),
-            )
-        } else {
-            e
+                )));
+            }
         }
-    })?;
-    // Re-enumerate after opening as well. On macOS the drive may have been swapped while
-    // diskutil was unmounting its volumes.
-    let after_open = list_disks()
-        .into_iter()
-        .find(|d| d.id == disk.id)
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "the disk disappeared while opening it"))?;
-    crate::validate_open(disk, &after_open, writable, allow_pc_disk)?;
-    Ok(opened)
+        Ok(())
+    };
+    let open = |now: &DiskInfo| {
+        open_raw(&now.path, &format!("disk {}", now.id), now.length, now.sector_size, writable, |_| {}).map_err(|e| {
+            if e.kind() == io::ErrorKind::PermissionDenied {
+                io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    format!(
+                        "macOS won't let this program open {}. Run it with sudo, and give your terminal Full Disk Access in System Settings > Privacy & Security.",
+                        now.id
+                    ),
+                )
+            } else {
+                e
+            }
+        })
+    };
+    crate::open_checked(disk, writable, allow_pc_disk, &list_disks, &unmount, &open)
 }
 
 pub fn is_elevated() -> bool {

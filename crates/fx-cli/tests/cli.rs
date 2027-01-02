@@ -1391,7 +1391,10 @@ fn leaked_image(dir: &TempDir) -> (PathBuf, Vec<u8>) {
     let data: Vec<u8> = (0..40_000).map(|i| (i % 251) as u8).collect();
     volume.write(lost, 0, &data).unwrap();
     volume.flush().unwrap();
-    let root_at = volume.geometry().cluster_offset(volume.info(root).first_cluster);
+    let root_at = volume
+        .geometry()
+        .cluster_offset(volume.info(root).first_cluster)
+        .unwrap();
     drop(volume);
     device
         .write_at(root_entry(&device, root_at, "lost.bin"), &[0xE5])
@@ -1525,7 +1528,10 @@ fn fsck_fix_repairs_a_size_that_asks_for_more_than_the_chain_has() {
     let data: Vec<u8> = (0..10_000).map(|i| (i % 251) as u8).collect();
     volume.write(file, 0, &data).unwrap();
     volume.flush().unwrap();
-    let root_at = volume.geometry().cluster_offset(volume.info(root).first_cluster);
+    let root_at = volume
+        .geometry()
+        .cluster_offset(volume.info(root).first_cluster)
+        .unwrap();
     drop(volume);
     // the size is the 32 bit number at 0x30 of the entry, big endian
     let entry = root_entry(&device, root_at, "f.bin");
@@ -1846,7 +1852,10 @@ fn recover_hides_what_is_lost_unless_asked_and_never_extracts_it() {
     let root = volume.root();
     let keep = volume.resolve("keep.bin").unwrap();
     let keep_first = volume.info(keep).first_cluster;
-    let root_at = volume.geometry().cluster_offset(volume.info(root).first_cluster);
+    let root_at = volume
+        .geometry()
+        .cluster_offset(volume.info(root).first_cluster)
+        .unwrap();
     drop(volume);
     let mut raw = vec![0u8; 64 * 64];
     device.read_at(root_at, &mut raw).unwrap();
@@ -2391,4 +2400,26 @@ fn a_console_cache_with_a_volume_in_it_is_read_and_not_written() {
         assert_ne!(r.code, 0, "{command:?}: {}", r.out);
         assert!(r.err.contains("only opened for reading"), "{command:?}: {}", r.err);
     }
+}
+
+#[test]
+fn rm_can_say_what_it_would_remove_without_touching_anything() {
+    let dir = TempDir::new().unwrap();
+    let image = volume_image(&dir, "a.img");
+    assert_eq!(exec(&["mkdir", s(&image), "\\One\\Two"]).code, 0);
+    let modified = fs::metadata(&image).unwrap().modified().unwrap();
+
+    let r = exec(&["rm", s(&image), "\\One", "-r", "--dry-run"]);
+    assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+    assert!(r.out.contains("\\One\\Two"), "{}", r.out);
+    assert!(r.out.contains("would remove 2 items, nothing was changed"), "{}", r.out);
+    assert_eq!(fs::metadata(&image).unwrap().modified().unwrap(), modified);
+    // -r is still asked for, and the folder is still there to be removed
+    assert_eq!(exec(&["rm", s(&image), "\\One", "--dry-run"]).code, 2);
+
+    // a flag with a value used to count as given
+    let r = exec(&["rm", s(&image), "\\One", "--recursive=false"]);
+    assert_eq!(r.code, 2);
+    assert!(r.err.contains("doesn't take a value"), "{}", r.err);
+    assert_eq!(exec(&["rm", s(&image), "\\One", "-r"]).code, 0);
 }

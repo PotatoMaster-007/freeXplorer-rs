@@ -37,9 +37,24 @@ pub fn driver_installed() -> bool {
     Path::new("/dev/fuse").exists() && (in_path("fusermount3").is_some() || in_path("fusermount").is_some())
 }
 
+/// The version in macFUSE's own property list. None means it isn't installed, so one that is but
+/// whose version can't be read is reported as installed with an unknown version.
 #[cfg(target_os = "macos")]
 pub fn driver_version() -> Option<String> {
-    driver_installed().then(|| "4".to_string())
+    driver_installed().then(|| {
+        std::fs::read_to_string("/Library/Filesystems/macfuse.fs/Contents/Info.plist")
+            .ok()
+            .and_then(|text| plist_string(&text, "CFBundleShortVersionString"))
+            .unwrap_or_else(|| "(unknown version)".into())
+    })
+}
+
+/// The `<string>` that follows a `<key>` in a property list written as XML.
+#[cfg(any(target_os = "macos", test))]
+fn plist_string(text: &str, key: &str) -> Option<String> {
+    let after = text.split_once(&format!("<key>{key}</key>"))?.1.trim_start();
+    let value = after.strip_prefix("<string>")?.split_once("</string>")?.0.trim();
+    (!value.is_empty()).then(|| value.to_string())
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -104,14 +119,28 @@ impl Mounted {
             // only goes if it's empty, which it is once nothing is mounted on it
             let _ = std::fs::remove_dir(&self.point);
         }
-        unmounted?;
-        if self.read_only {
-            return Ok(());
+        // what was changed is saved whether or not the unmounting worked
+        let saved = if self.read_only {
+            Ok(())
+        } else {
+            let mut volume = self.volume.lock().unwrap_or_else(|p| p.into_inner());
+            volume.flush()
+        };
+        let state = if unmounted.is_ok() {
+            "is unmounted"
+        } else {
+            "is still mounted"
+        };
+        match (unmounted, saved) {
+            (unmounted, Ok(())) => unmounted,
+            (Ok(()), Err(e)) => Err(MountError(format!(
+                "{} {state}, but the last changes couldn't be saved: {e}. Run fsck on the partition before trusting them.",
+                self.point.display()
+            ))),
+            (Err(unmounting), Err(e)) => Err(MountError(format!(
+                "{unmounting}. It {state}, and the last changes couldn't be saved either: {e}"
+            ))),
         }
-        let mut volume = self.volume.lock().unwrap_or_else(|p| p.into_inner());
-        volume
-            .flush()
-            .map_err(|e| MountError(format!("couldn't save the last changes: {e}")))
     }
 }
 
@@ -165,11 +194,21 @@ fn default_folder(label: &str) -> Result<PathBuf, MountError> {
         } else {
             base.join(format!("{name} {n}"))
         };
-        let empty = std::fs::read_dir(&candidate)
-            .map(|mut d| d.next().is_none())
-            .unwrap_or(true);
-        if empty {
-            return Ok(candidate);
+        match std::fs::read_dir(&candidate) {
+            Ok(mut entries) => {
+                if entries.next().is_none() {
+                    return Ok(candidate);
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(candidate),
+            // a file in the way: try the next number
+            Err(e) if e.kind() == std::io::ErrorKind::NotADirectory => {}
+            Err(e) => {
+                return Err(MountError(format!(
+                    "Can't look inside {}: {e}. Give a folder with --folder.",
+                    candidate.display()
+                )));
+            }
         }
     }
     Err(MountError(format!(
@@ -241,23 +280,13 @@ pub fn mount_with(
         Some(p) => PathBuf::from(p),
         None => default_folder(label)?,
     };
-    let existed = folder.exists();
-    std::fs::create_dir_all(&folder)
-        .map_err(|e| MountError(format!("Couldn't make the folder {}: {e}", folder.display())))?;
-    if std::fs::read_dir(&folder)
-        .map(|mut d| d.next().is_some())
-        .unwrap_or(false)
-    {
-        return Err(MountError(format!(
-            "{} isn't empty, mount onto an empty folder.",
-            folder.display()
-        )));
-    }
+    let existed = prepare_folder(&folder)?;
     // when root made the folder under sudo, hand it to the person who asked
     #[cfg(unix)]
     if !existed && let Some(owner) = sudo_owner() {
-        // a refusal is no reason to stop, the folder just stays root's
-        let _ = std::os::unix::fs::chown(&folder, Some(owner.0), Some(owner.1));
+        // a refusal is no reason to stop, the folder just stays root's. A link put there since it
+        // was made is changed itself and not followed, which matters when this runs as root.
+        let _ = std::os::unix::fs::lchown(&folder, Some(owner.0), Some(owner.1));
     }
 
     let (running_uid, running_gid) = (rustix::process::geteuid().as_raw(), rustix::process::getegid().as_raw());
@@ -309,6 +338,33 @@ pub fn mount_with(
     })
 }
 
+/// Makes the folder to mount on if it isn't there, and checks that it is empty. True when it was
+/// there already. Whether it was is learnt from making it, not from asking beforehand, so that a
+/// folder somebody else makes in between isn't taken for this program's and removed afterwards.
+///
+/// Something can still be put in the folder between this check and the mount. The mount then
+/// hides it until unmounted; nothing in it is touched.
+fn prepare_folder(folder: &Path) -> Result<bool, MountError> {
+    let failed = |e: std::io::Error| MountError(format!("Couldn't make the folder {}: {e}", folder.display()));
+    if let Some(parent) = folder.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(failed)?;
+    }
+    let existed = match std::fs::create_dir(folder) {
+        Ok(()) => false,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => true,
+        Err(e) => return Err(failed(e)),
+    };
+    let mut entries = std::fs::read_dir(folder)
+        .map_err(|e| MountError(format!("Can't use {} to mount on: {e}", folder.display())))?;
+    if entries.next().is_some() {
+        return Err(MountError(format!(
+            "{} isn't empty, mount onto an empty folder.",
+            folder.display()
+        )));
+    }
+    Ok(existed)
+}
+
 /// The user and group behind a sudo, if this is one.
 fn sudo_owner() -> Option<(u32, u32)> {
     let uid = std::env::var("SUDO_UID").ok()?.parse().ok()?;
@@ -339,6 +395,30 @@ mod tests {
     fn ro_and_rw_are_left_to_how_the_volume_was_opened() {
         let (options, acl) = parse_fuse_options(&texts(&["ro", "rw"])).unwrap();
         assert!(options.is_empty() && acl.is_none());
+    }
+
+    #[test]
+    fn a_folder_is_made_only_when_it_is_missing_and_has_to_be_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let fresh = dir.path().join("a/b");
+        assert!(!prepare_folder(&fresh).unwrap(), "this call made it");
+        assert!(prepare_folder(&fresh).unwrap(), "and now it was there");
+
+        std::fs::write(fresh.join("x"), b"x").unwrap();
+        assert!(prepare_folder(&fresh).is_err());
+        // a file is no folder, and is reported rather than taken for an empty one
+        assert!(prepare_folder(&fresh.join("x")).is_err());
+    }
+
+    #[test]
+    fn the_version_is_read_from_a_property_list() {
+        let text = "<dict>\n\t<key>CFBundleShortVersionString</key>\n\t<string>4.9.1</string>\n</dict>";
+        assert_eq!(
+            plist_string(text, "CFBundleShortVersionString").as_deref(),
+            Some("4.9.1")
+        );
+        assert_eq!(plist_string(text, "CFBundleVersion"), None);
+        assert_eq!(plist_string("bplist00", "CFBundleShortVersionString"), None);
     }
 
     #[test]

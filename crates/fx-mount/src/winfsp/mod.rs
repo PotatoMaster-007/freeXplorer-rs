@@ -108,9 +108,12 @@ impl Mounted {
             return Ok(());
         }
         let mut volume = self.volume.lock().unwrap_or_else(|p| p.into_inner());
-        volume
-            .flush()
-            .map_err(|e| MountError(format!("couldn't save the last changes: {e}")))
+        volume.flush().map_err(|e| {
+            MountError(format!(
+                "{} is unmounted, but the last changes couldn't be saved: {e}. Run fsck on the partition before trusting them.",
+                self.point
+            ))
+        })
     }
 }
 

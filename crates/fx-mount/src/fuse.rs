@@ -167,6 +167,8 @@ pub fn errno(err: &Error) -> Errno {
             ErrorKind::DirectoryFull | ErrorKind::DiskFull => Errno::ENOSPC,
             ErrorKind::FileTooLarge => Errno::EFBIG,
             ErrorKind::ReadOnly => Errno::EROFS,
+            // the entry's own attribute, on a mount that can be written
+            ErrorKind::AttributeReadOnly => Errno::EACCES,
             _ => Errno::EIO,
         },
         Error::Io(e) if e.kind() == std::io::ErrorKind::PermissionDenied => Errno::EACCES,
@@ -425,6 +427,8 @@ impl Filesystem for FatxFuse {
         }
     }
 
+    // close() comes through here and through release. Neither promises that anything is permanent,
+    // so the entry is only handed on. fsync does promise it.
     fn flush(&self, _req: &Request, ino: INodeNo, _fh: FileHandle, _lock_owner: LockOwner, reply: ReplyEmpty) {
         self.sync(Some(ino), reply);
     }
@@ -442,8 +446,13 @@ impl Filesystem for FatxFuse {
         self.sync(Some(ino), reply);
     }
 
-    fn fsync(&self, _req: &Request, ino: INodeNo, _fh: FileHandle, _datasync: bool, reply: ReplyEmpty) {
-        self.sync(Some(ino), reply);
+    fn fsync(&self, _req: &Request, _ino: INodeNo, _fh: FileHandle, _datasync: bool, reply: ReplyEmpty) {
+        // the whole volume: the file's entry alone would mean little without the table
+        self.sync(None, reply);
+    }
+
+    fn fsyncdir(&self, _req: &Request, _ino: INodeNo, _fh: FileHandle, _datasync: bool, reply: ReplyEmpty) {
+        self.sync(None, reply);
     }
 
     fn opendir(&self, _req: &Request, ino: INodeNo, _flags: OpenFlags, reply: ReplyOpen) {
@@ -483,7 +492,7 @@ impl Filesystem for FatxFuse {
             (ino, FileType::Directory, ".".to_string()),
             (parent, FileType::Directory, "..".to_string()),
         ];
-        for child in live {
+        for child in live.into_iter().filter(|child| crate::listable(&child.name)) {
             entries.push((ino_of(child.id), kind_of(child.is_directory), child.name));
         }
         for (deleted, name, entry) in self.deleted.children(ino.0) {

@@ -275,11 +275,12 @@ is the new name.
 
 Symbolic links on the PC are not followed: each one is skipped and counted as a failure.
 
-### `mkdir <target> [partition] <path>`, `rm <target> [partition] <path> [-r]`, `mv <target> [partition] <from> <to>`
+### `mkdir <target> [partition] <path>`, `rm <target> [partition] <path> [-r] [--dry-run]`, `mv <target> [partition] <from> <to>`
 
 Make a folder, remove a file or folder (`-r` for a folder with things in it), move or rename. `rm -r` looks at
 everything it would delete before deleting any of it, and refuses (deleting nothing) if a folder leads back to one
-above it.
+above it. It doesn't ask for confirmation: `-r` is the consent, and `--dry-run` lists what would be removed without
+changing anything. See [the v1.0 policies](V1_POLICIES.md).
 
 ## Formatting
 

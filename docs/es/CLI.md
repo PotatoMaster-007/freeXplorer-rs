@@ -277,10 +277,11 @@ nuevo.
 
 Los enlaces simbólicos del PC no se siguen: cada uno se salta y cuenta como un fallo.
 
-### `mkdir <destino> [partición] <ruta>`, `rm <destino> [partición] <ruta> [-r]`, `mv <destino> [partición] <de> <a>`
+### `mkdir <destino> [partición] <ruta>`, `rm <destino> [partición] <ruta> [-r] [--dry-run]`, `mv <destino> [partición] <de> <a>`
 
 Crean una carpeta, quitan un archivo o carpeta (`-r` para una carpeta con cosas dentro), mueven o renombran. `rm -r` mira todo
 lo que borraría antes de borrar nada, y se niega (sin borrar nada) si una carpeta vuelve a otra de más arriba.
+No pide confirmación: `-r` es el consentimiento, y `--dry-run` lista lo que se borraría sin cambiar nada. Ver [las políticas de la v1.0](POLITICAS_V1.md).
 
 ## Formatear
 

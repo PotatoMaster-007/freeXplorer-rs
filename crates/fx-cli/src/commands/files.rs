@@ -132,7 +132,7 @@ pub fn get(args: &[String], ctx: &mut Context) -> Outcome {
     let info = vol.info(source);
     let mut destination = Path::new(dest).to_path_buf();
     if destination.is_dir() && !info.is_root {
-        destination.push(&info.name);
+        destination.push(transfer::local_name(&info.name));
     }
 
     let tolerant = a.has("tolerate-read-errors");
@@ -248,9 +248,9 @@ pub fn put(args: &[String], ctx: &mut Context) -> Outcome {
         exists_hint: " (use --force to overwrite files)",
     };
     let mut copy = Transfer::new(&mut printer, cancel);
-    copy.copy_in(vol, parent, Path::new(source), &name, a.has("force"), a.has("verify"))?;
+    let copied = copy.copy_in(vol, parent, Path::new(source), &name, a.has("force"), a.has("verify"));
     let (files, bytes, failures) = (copy.files, copy.bytes, copy.failures);
-    vol.flush()?;
+    vol.finish_writes(copied)?;
     finish(ctx, started, files, bytes, failures, "copied to the drive");
     let mut damaged = false;
     if a.has("verify") {
@@ -497,23 +497,32 @@ pub fn mkdir(args: &[String], ctx: &mut Context) -> Outcome {
 
     let mut session = Session::open_with(spec, partition.as_deref(), true, a.has("allow-pc-disk"), &opts)?;
     opts.announce(ctx, true);
-    session.volume.create_directories(path)?;
-    session.volume.flush()?;
+    let made = session.volume.create_directories(path);
+    session.volume.finish_writes(made)?;
     Ok(0)
 }
 
 pub fn rm(args: &[String], ctx: &mut Context) -> Outcome {
     let a = Args::parse(args, &TargetOptions::values(&[]))?;
-    a.reject_unknown(&TargetOptions::known(&["recursive", "allow-pc-disk"]))?;
+    a.reject_unknown(&TargetOptions::known(&["recursive", "allow-pc-disk", "dry-run"]))?;
     let spec = a.require(0, "target")?;
-    let opts = TargetOptions::from_args(&a)?;
+    let mut opts = TargetOptions::from_args(&a)?;
+    // -r is what says a folder and all in it may go. There is no question on top of it, which
+    // would stop the scripts that use it; --dry-run is the way to see first.
+    let dry_run = a.has("dry-run");
+    if dry_run && opts.diff.as_ref().is_some_and(|p| !p.exists()) {
+        opts.diff = None;
+    }
     let (partition, rest) = split_partition(a.positional.get(1..).unwrap_or_default());
     let [path] = rest.as_slice() else {
-        return Err(CliError::Usage("usage: rm <target> [partition] <path> [-r]".into()));
+        return Err(CliError::Usage(
+            "usage: rm <target> [partition] <path> [-r] [--dry-run]".into(),
+        ));
     };
 
-    let mut session = Session::open_with(spec, partition.as_deref(), true, a.has("allow-pc-disk"), &opts)?;
-    opts.announce(ctx, true);
+    let allow_pc_disk = !dry_run && a.has("allow-pc-disk");
+    let mut session = Session::open_with(spec, partition.as_deref(), !dry_run, allow_pc_disk, &opts)?;
+    opts.announce(ctx, !dry_run);
     let vol = &mut session.volume;
     let node = vol.find(path)?.ok_or_else(|| not_found(path))?;
     let info = vol.info(node);
@@ -529,8 +538,22 @@ pub fn rm(args: &[String], ctx: &mut Context) -> Outcome {
         )));
     }
 
-    let count = transfer::delete_tree(vol, node)?;
-    vol.flush()?;
+    if dry_run {
+        let plan = transfer::delete_plan(vol, node)?;
+        for &item in &plan {
+            say!(ctx, "  {}", vol.info(item).path);
+        }
+        let count = plan.len();
+        say!(
+            ctx,
+            "would remove {count} item{}, nothing was changed",
+            if count == 1 { "" } else { "s" }
+        );
+        return Ok(0);
+    }
+
+    let count = transfer::delete_tree(vol, node);
+    let count = vol.finish_writes(count)?;
     say!(ctx, "removed {count} item{}", if count == 1 { "" } else { "s" });
     Ok(0)
 }
@@ -554,10 +577,10 @@ pub fn mv(args: &[String], ctx: &mut Context) -> Outcome {
     let node = vol.find(from)?.ok_or_else(|| not_found(from))?;
     let force = a.has("force");
 
-    match vol.find(to)? {
+    let moved = match vol.find(to)? {
         Some(target) if target != node && vol.info(target).is_directory => {
             let keep_name = vol.info(node).name;
-            vol.rename(node, target, &keep_name, force)?;
+            vol.rename(node, target, &keep_name, force)
         }
         _ => {
             let parts = name::split_path(to);
@@ -567,9 +590,9 @@ pub fn mv(args: &[String], ctx: &mut Context) -> Outcome {
             let parent = vol
                 .find(&folders.join("\\"))?
                 .ok_or_else(|| CliError::Failed("the destination folder doesn't exist".into()))?;
-            vol.rename(node, parent, last, force)?;
+            vol.rename(node, parent, last, force)
         }
-    }
-    vol.flush()?;
+    };
+    vol.finish_writes(moved)?;
     Ok(0)
 }

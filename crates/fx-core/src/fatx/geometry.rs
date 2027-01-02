@@ -7,6 +7,8 @@ pub const MAX_DATA_CLUSTERS: u64 = 0x1000_0000;
 
 /// 16 bit entries below this many clusters, 32 bit from here up
 const FAT16_LIMIT: u64 = 0xFFF0;
+/// The most clusters a 32 bit table can number: the values from 0xFFFFFFF0 up are kept for marks.
+const MAX_NUMBERED_CLUSTERS: u64 = u32::MAX as u64 - 16;
 
 /// The biggest cluster that is ever written: 64 KB.
 const MAX_WRITTEN_SPC: u32 = 128;
@@ -71,6 +73,13 @@ impl Geometry {
                 "partition is too small to hold a FATX volume",
             ));
         }
+        // cutting the number short would give a volume that differs from what is on the drive
+        if usable > MAX_NUMBERED_CLUSTERS {
+            return Err(Error::fatx(
+                ErrorKind::NotFatx,
+                format!("{usable} clusters are more than a FATX table can number"),
+            ));
+        }
         Ok(Geometry {
             partition_length: total,
             sectors_per_cluster,
@@ -78,12 +87,17 @@ impl Geometry {
             fat_entry_size: entry,
             fat_size,
             data_offset,
-            cluster_count: usable.min(u32::MAX as u64 - 16) as u32,
+            cluster_count: usable as u32,
         })
     }
 
-    /// Smallest standard cluster size (16K and up) that keeps the volume under the console's
-    /// cluster limit. Anything the 360 formats itself uses 16K, bigger drives need more.
+    /// The cluster size a new volume gets: the smallest from 16K up that keeps the number of
+    /// clusters under `MAX_DATA_CLUSTERS`.
+    ///
+    /// 16K is what a console's own format uses: the sizes that exist are listed by free60
+    /// ("FATX", 4K to 64K), and the formatter of Bad Storage's unauthenticated drive fork uses
+    /// 32 sectors, noted there as what retail uses. There is no public source for the step up,
+    /// but it only happens past 4 TiB, and a console's 32 bit sector count ends at 2 TiB.
     pub fn pick_sectors_per_cluster(partition_length: u64) -> u32 {
         let mut spc = 0x20u32;
         while spc <= 0x80 {
@@ -122,8 +136,19 @@ impl Geometry {
         if self.is_fat32() { 0xFFFF_FFF8 } else { 0xFFF8 }
     }
 
-    pub fn cluster_offset(&self, cluster: u32) -> u64 {
-        self.data_offset + (cluster as u64 - 1) * self.cluster_size as u64
+    /// Where a cluster starts in the partition. Clusters are numbered from 1, so there is none
+    /// for 0, and none past the last one.
+    pub fn cluster_offset(&self, cluster: u32) -> Result<u64> {
+        if cluster == 0 || cluster > self.cluster_count {
+            return Err(Error::fatx(
+                ErrorKind::Corrupt,
+                format!(
+                    "cluster {cluster} is outside the volume, which has 1 to {}",
+                    self.cluster_count
+                ),
+            ));
+        }
+        Ok(self.data_offset + (cluster as u64 - 1) * self.cluster_size as u64)
     }
 }
 
@@ -161,8 +186,8 @@ mod tests {
         assert_eq!(g.fat_entry_size, 2);
         assert_eq!(g.fat_size, 0x5000);
         assert_eq!(g.data_offset, 0x6000);
-        assert_eq!(g.cluster_offset(1), 0x6000);
-        assert_eq!(g.cluster_offset(2), 0xA000);
+        assert_eq!(g.cluster_offset(1).unwrap(), 0x6000);
+        assert_eq!(g.cluster_offset(2).unwrap(), 0xA000);
     }
 
     #[test]
@@ -187,7 +212,7 @@ mod tests {
     fn last_cluster_fits_inside_the_partition() {
         for length in [20_000_000u64, 134_217_728, 5_000_000_000] {
             let g = Geometry::compute(length, 0x20).unwrap();
-            let end = g.cluster_offset(g.cluster_count) + g.cluster_size as u64;
+            let end = g.cluster_offset(g.cluster_count).unwrap() + g.cluster_size as u64;
             assert!(end <= g.partition_length, "{length}: last cluster ends at {end}");
         }
     }
@@ -209,6 +234,43 @@ mod tests {
         for spc in [256, 512, 1024] {
             assert!(Geometry::compute(1 << 30, spc).is_ok(), "{spc}");
             assert!(!Geometry::is_valid_sectors_per_cluster(spc), "{spc}");
+        }
+    }
+
+    #[test]
+    fn there_is_no_cluster_0_and_none_past_the_last() {
+        let g = Geometry::compute(256 << 20, 0x20).unwrap();
+        assert!(g.cluster_offset(0).is_err());
+        assert!(g.cluster_offset(g.cluster_count).is_ok());
+        assert!(g.cluster_offset(g.cluster_count + 1).is_err());
+        assert!(g.cluster_offset(u32::MAX).is_err());
+    }
+
+    #[test]
+    fn more_clusters_than_a_table_can_number_is_refused_and_not_cut_short() {
+        // one sector clusters, so the number of clusters is nearly the number of sectors
+        let fits = Geometry::compute((MAX_NUMBERED_CLUSTERS - 1) * 512, 1).unwrap();
+        assert!(fits.cluster_count as u64 <= MAX_NUMBERED_CLUSTERS);
+        assert!(Geometry::compute((u32::MAX as u64 + (1 << 26)) * 512, 1).is_err());
+    }
+
+    #[test]
+    fn up_to_what_a_console_can_see_a_new_volume_has_16k_clusters() {
+        for length in [64 << 20, 500 << 30, 0xFFFF_FFFFu64 * 512, 4u64 << 40] {
+            assert_eq!(Geometry::pick_sectors_per_cluster(length), 0x20, "{length}");
+        }
+    }
+
+    /// The sizes are divided by the sector before anything is multiplied, so no length at all
+    /// can overflow. This runs with overflow checks on, which would stop it if one did.
+    #[test]
+    fn no_length_overflows() {
+        for length in [0, 511, 1 << 63, u64::MAX - 511, u64::MAX] {
+            for spc in [1, 0x20, 1024] {
+                let _ = Geometry::compute(length, spc);
+                let _ = Geometry::compute_wide(length, spc);
+            }
+            let _ = Geometry::pick_sectors_per_cluster(length);
         }
     }
 

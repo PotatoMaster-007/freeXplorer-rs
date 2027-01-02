@@ -15,7 +15,11 @@ pub enum ErrorKind {
     DirectoryFull,
     DiskFull,
     FileTooLarge,
+    /// The volume or the drive under it is only open for reading.
     ReadOnly,
+    /// The entry carries FATX's read-only attribute. The volume itself can be written, and the
+    /// attribute can be taken off.
+    AttributeReadOnly,
     InvalidOperation,
 }
 

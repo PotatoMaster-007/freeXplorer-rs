@@ -34,7 +34,7 @@ impl FatxVolume {
             let within = pos % cs;
             let n = remaining.min(run * cs - within).min(MAX_IO_CHUNK) as usize;
             self.device
-                .read_at(self.geometry.cluster_offset(disk) + within, &mut dest[done..done + n])?;
+                .read_at(self.geometry.cluster_offset(disk)? + within, &mut dest[done..done + n])?;
             done += n;
             remaining -= n as u64;
         }
@@ -86,12 +86,10 @@ impl FatxVolume {
         self.nodes[file.0].accessed = now;
 
         if grew {
-            self.fat.flush()?;
-            self.write_entry(file)?;
-            self.dirty.remove(&file);
-        } else {
-            self.dirty.insert(file);
+            // the contents and the table first, the entry after a barrier
+            return self.defer_entry(file, end.saturating_sub(old_size));
         }
+        self.dirty.insert(file);
         Ok(())
     }
 
@@ -126,39 +124,39 @@ impl FatxVolume {
             node.size = length;
             node.modified = now;
             node.accessed = now;
-            self.fat.flush()?;
-            self.write_entry(file)?;
+            return self.defer_entry(file, length - old);
+        }
+
+        let node = &mut self.nodes[file.0];
+        node.size = length;
+        node.modified = now;
+        node.accessed = now;
+        if needed >= have {
+            return self.write_entry(file);
+        }
+        let tail = self.nodes[file.0].map.as_ref().unwrap().runs_from(needed);
+        let keep = if needed == 0 {
+            self.nodes[file.0].first_cluster = 0;
+            None
         } else {
-            let node = &mut self.nodes[file.0];
-            node.size = length;
-            node.modified = now;
-            node.accessed = now;
-            if needed < have {
-                let tail = self.nodes[file.0].map.as_ref().unwrap().runs_from(needed);
-                if needed == 0 {
-                    self.nodes[file.0].first_cluster = 0;
-                } else {
-                    let keep = self.nodes[file.0].map.as_ref().unwrap().cluster_at(needed - 1).unwrap();
-                    self.set_fat(keep, self.geometry.end_of_chain())?;
+            self.nodes[file.0].map.as_ref().unwrap().cluster_at(needed - 1)
+        };
+        // the entry first: the chain is only cut and released once the drive has the smaller
+        // size, so a cut in between leaves a chain that is longer than the size and nothing worse
+        self.write_entry(file)?;
+        if let Some(keep) = keep {
+            self.set_fat_after_barrier(keep, self.geometry.end_of_chain())?;
+        }
+        for (disk, count) in tail {
+            for i in 0..count {
+                let c = disk + i as u32;
+                self.set_fat_after_barrier(c, 0)?;
+                if c < self.hint {
+                    self.hint = c;
                 }
-                // entry first: if we die before the FAT is flushed the chain is just longer than the size
-                self.write_entry(file)?;
-                for (disk, count) in tail {
-                    for i in 0..count {
-                        let c = disk + i as u32;
-                        self.set_fat(c, 0)?;
-                        if c < self.hint {
-                            self.hint = c;
-                        }
-                    }
-                }
-                self.nodes[file.0].map.as_mut().unwrap().truncate(needed);
-                self.fat.flush()?;
-            } else {
-                self.write_entry(file)?;
             }
         }
-        self.dirty.remove(&file);
+        self.nodes[file.0].map.as_mut().unwrap().truncate(needed);
         Ok(())
     }
 
@@ -184,7 +182,7 @@ impl FatxVolume {
                 return Ok(None);
             };
             let take = run.min(clusters - at);
-            pieces.push((self.geometry.cluster_offset(cluster), take * cs));
+            pieces.push((self.geometry.cluster_offset(cluster)?, take * cs));
             at += take;
         }
         Ok(Some(pieces))
@@ -239,6 +237,18 @@ impl FatxVolume {
     }
 
     pub(super) fn set_fat(&mut self, index: u32, value: u32) -> Result<()> {
+        self.count_change(index, value)?;
+        self.fat.set(index, value)
+    }
+
+    /// For a change that must not reach the drive before what was written so far is on it, see
+    /// `FatTable::set_after_barrier`.
+    pub(super) fn set_fat_after_barrier(&mut self, index: u32, value: u32) -> Result<()> {
+        self.count_change(index, value)?;
+        self.fat.set_after_barrier(index, value)
+    }
+
+    fn count_change(&mut self, index: u32, value: u32) -> Result<()> {
         if self.free_known {
             let old = self.fat.get(index)?;
             if old == 0 && value != 0 {
@@ -247,13 +257,18 @@ impl FatxVolume {
                 self.free_clusters += 1;
             }
         }
-        self.fat.set(index, value)
+        Ok(())
     }
 
     /// Next-fit search, so repeated allocations tend to land one after the other.
     pub(super) fn find_free(&mut self, count: u64, start_at: u32) -> Result<Option<Vec<(u32, u32)>>> {
         let limit = self.geometry.cluster_count;
         let start_at = if start_at < 1 || start_at > limit { 1 } else { start_at };
+        // A cluster that was just freed isn't given out until the drive no longer has the entry
+        // that named it, or what goes into it could turn up inside the file it was taken from.
+        if self.fat.has_held_frees() {
+            self.fat.flush()?;
+        }
 
         let mut runs: Vec<(u32, u32)> = Vec::new();
         let mut need = count;
@@ -302,10 +317,12 @@ impl FatxVolume {
             self.set_fat(start + length - 1, next)?;
         }
         if have > 0 {
-            self.set_fat(last, runs[0].0)?;
+            // the chain that is there only leads on once the new part of it is on the drive
+            self.set_fat_after_barrier(last, runs[0].0)?;
         } else {
             self.nodes[id.0].first_cluster = runs[0].0;
         }
+        self.unbarriered.insert(id);
 
         let map = self.nodes[id.0].map.as_mut().unwrap();
         for &(start, length) in &runs {
@@ -321,6 +338,8 @@ impl FatxVolume {
     }
 
     /// Frees a whole chain by following the FAT. Broken chains are tolerated, it just stops.
+    /// The drive is only told once what was written before this call is on it, so take the
+    /// entry that names the chain away first.
     pub(super) fn free_chain(&mut self, first: u32) -> Result<()> {
         let count = self.geometry.cluster_count;
         let mut c = first;
@@ -328,7 +347,7 @@ impl FatxVolume {
         while c >= 1 && c <= count && guard <= count as u64 {
             guard += 1;
             let next = self.fat.get(c)?;
-            self.set_fat(c, 0)?;
+            self.set_fat_after_barrier(c, 0)?;
             if c < self.hint {
                 self.hint = c;
             }
@@ -356,7 +375,7 @@ impl FatxVolume {
             let within = pos % cs;
             let n = ((data.len() - done) as u64).min(run * cs - within).min(MAX_IO_CHUNK) as usize;
             self.device
-                .write_at(self.geometry.cluster_offset(disk) + within, &data[done..done + n])?;
+                .write_at(self.geometry.cluster_offset(disk)? + within, &data[done..done + n])?;
             done += n;
         }
         Ok(())
@@ -380,7 +399,7 @@ impl FatxVolume {
             let within = pos % cs;
             let n = left.min(run * cs - within).min(zeros.len() as u64) as usize;
             self.device
-                .write_at(self.geometry.cluster_offset(disk) + within, &zeros[..n])?;
+                .write_at(self.geometry.cluster_offset(disk)? + within, &zeros[..n])?;
             pos += n as u64;
             left -= n as u64;
         }

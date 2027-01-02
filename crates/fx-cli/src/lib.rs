@@ -190,7 +190,7 @@ moving files
          checks its structure. --dry-run reports FATX invalid or shortened names and
          case-insensitive collisions without writing anything.
   mkdir <target> [partition] <path>
-  rm <target> [partition] <path> [-r]
+  rm <target> [partition] <path> [-r] [--dry-run]
   mv <target> [partition] <from> <to>
 
 formatting

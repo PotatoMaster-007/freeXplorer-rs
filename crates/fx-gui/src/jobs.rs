@@ -407,8 +407,8 @@ pub fn set_label(r: &Reporter, source: SourceRow, part: DetectedPartition, label
                 report.errors()
             ));
         }
-        volume.set_label(&label).map_err(describe)?;
-        volume.flush().map_err(describe)?;
+        let named = volume.set_label(&label);
+        volume.finish_writes(named).map_err(describe)?;
         drop(volume);
         device.flush().map_err(describe)
     })();
@@ -520,12 +520,10 @@ pub fn put_back(r: &Reporter, source: SourceRow, part: DetectedPartition, form: 
             uncertain: form.uncertain,
         };
         // it refuses a volume that has errors, before anything is written
-        let done = volume
-            .restore_deleted(&form.info.found, &form.chosen_numbers(), options, |done, total| {
-                r.progress(done as f64 / total.max(1) as f64, None);
-            })
-            .map_err(describe)?;
-        volume.flush().map_err(describe)?;
+        let done = volume.restore_deleted(&form.info.found, &form.chosen_numbers(), options, |done, total| {
+            r.progress(done as f64 / total.max(1) as f64, None);
+        });
+        let done = volume.finish_writes(done).map_err(describe)?;
         let report = volume.check(false, |_| {}).map_err(describe)?;
         drop(volume);
         device.flush().map_err(describe)?;
@@ -778,7 +776,7 @@ pub fn explorer_copy_out(r: &Reporter, at: Where, paths: Vec<String>, folder: Pa
         let mut copy = Transfer::new(&mut watch, r.cancel.clone());
         let mut outcome = Ok(());
         for node in nodes {
-            let name = volume.info(node).name;
+            let name = fx_core::transfer::local_name(&volume.info(node).name);
             outcome = copy.copy_out(&mut volume, node, &folder.join(name), replace, tolerate, &mut issues);
             if outcome.is_err() {
                 break;
@@ -895,14 +893,20 @@ pub fn explorer_delete(r: &Reporter, at: Where, paths: Vec<String>) {
     let result = (|| -> Result<String, Failure> {
         let (device, mut volume) = open_for_writing(r, &at)?;
         let mut count = 0;
-        for (i, path) in paths.iter().enumerate() {
-            let node = volume
-                .find(path)?
-                .ok_or_else(|| Failure::Said(format!("{path} isn't there any more.")))?;
-            count += transfer::delete_tree(&mut volume, node)?;
-            r.progress((i + 1) as f64 / paths.len() as f64, None);
-        }
+        let mut deleting = || -> Result<(), Failure> {
+            for (i, path) in paths.iter().enumerate() {
+                let node = volume
+                    .find(path)?
+                    .ok_or_else(|| Failure::Said(format!("{path} isn't there any more.")))?;
+                count += transfer::delete_tree(&mut volume, node)?;
+                r.progress((i + 1) as f64 / paths.len() as f64, None);
+            }
+            Ok(())
+        };
+        let outcome = deleting();
+        // what did go is saved, whatever stopped the rest
         volume.flush()?;
+        outcome?;
         drop(volume);
         device.flush().map_err(|e| Failure::Said(e.to_string()))?;
         Ok(format!(
@@ -924,8 +928,8 @@ pub fn explorer_new_folder(r: &Reporter, at: Where, name: String) {
     let result = (|| -> Result<(), Failure> {
         let (device, mut volume) = open_for_writing(r, &at)?;
         let folder = folder_of(&mut volume, &at.path)?;
-        volume.create_directory(folder, &name)?;
-        volume.flush()?;
+        let made = volume.create_directory(folder, &name);
+        volume.finish_writes(made)?;
         drop(volume);
         device.flush().map_err(|e| Failure::Said(e.to_string()))
     })();
@@ -941,8 +945,8 @@ pub fn explorer_rename(r: &Reporter, at: Where, old: String, new: String) {
         let node = volume
             .find_child(folder, &old)?
             .ok_or_else(|| Failure::Said(format!("{old} isn't there any more.")))?;
-        volume.rename(node, folder, &new, false)?;
-        volume.flush()?;
+        let renamed = volume.rename(node, folder, &new, false);
+        volume.finish_writes(renamed)?;
         drop(volume);
         device.flush().map_err(|e| Failure::Said(e.to_string()))
     })();
@@ -1049,8 +1053,8 @@ pub fn repair(r: &Reporter, source: SourceRow, part: DetectedPartition, changes:
                 }
             },
             |status| r.progress(0.5, Some(status.to_string())),
-        )?;
-        volume.flush()?;
+        );
+        let repairs = volume.finish_writes(repairs)?;
         drop(volume);
         device.flush().map_err(|e| Failure::Said(e.to_string()))?;
         let mut text = repair_summary(&repairs);
@@ -1761,6 +1765,57 @@ mod tests {
             .read_at(at, &mut seen)
             .unwrap();
         assert_eq!(&seen, b"written to try o");
+    }
+
+    /// A changes file is made by one of the two programs and read by the other: both have to tell
+    /// the same source apart the same way, whichever kind it is and however its path is written.
+    #[test]
+    fn a_changes_file_goes_from_the_command_line_to_the_window_and_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let image = dir.path().join("drive.img");
+        assert_eq!(cli(&["new-image", s(&image), "--size", "64M", "--partition"]).code, 0);
+        let roundabout = dir.path().join(".").join("drive.img");
+        let stick = crate::model::fixtures::usb_stick(dir.path());
+        let sources = [
+            (SourceRow::from_image(&image), roundabout),
+            (SourceRow::from_usb(&stick).unwrap(), stick.clone()),
+        ];
+
+        for (n, (source, typed)) in sources.into_iter().enumerate() {
+            let changes = dir.path().join(format!("{n}.fxdiff"));
+            let partition: &[&str] = if source.kind == SourceKind::Usb {
+                &["content"]
+            } else {
+                &[]
+            };
+            let run = |command: &str, rest: &[&str]| {
+                let mut args = vec![command, s(&typed)];
+                args.extend_from_slice(partition);
+                args.extend_from_slice(rest);
+                args.extend_from_slice(&["--diff", s(&changes)]);
+                cli(&args)
+            };
+            let made = run("mkdir", &["\\FromTheCommandLine"]);
+            assert_eq!(made.code, 0, "{}{}", made.out, made.err);
+
+            let seen = open_with_changes(&reporter(), &source, true, Some(&changes)).unwrap();
+            let found = scanner::scan(seen.as_ref()).unwrap();
+            let part = found
+                .partitions
+                .iter()
+                .find(|p| partition.is_empty() || p.id() == partition[0])
+                .unwrap();
+            let mut volume = scanner::open_partition(&seen, part, true).unwrap();
+            assert!(volume.find("FromTheCommandLine").unwrap().is_some());
+            let root = volume.root();
+            volume.create_directory(root, "FromTheWindow").unwrap();
+            volume.close().unwrap();
+            drop(seen);
+
+            let listed = run("ls", &[]);
+            assert_eq!(listed.code, 0, "{}{}", listed.out, listed.err);
+            assert!(listed.out.contains("FromTheWindow"), "{}", listed.out);
+        }
     }
 
     /// The whole of try-out changes the way the window does it: the jobs behind its buttons look

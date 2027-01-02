@@ -712,6 +712,8 @@ pub struct RestoreForm {
     backup_problem: Option<String>,
     /// The backup has a report of unreadable parts beside it: some of it is zeros.
     backup_incomplete: bool,
+    /// There is no checksum beside the backup.
+    backup_unchecked: bool,
     /// Ticked to restore a backup that is incomplete.
     pub allow_incomplete: bool,
     pub verify: bool,
@@ -736,6 +738,7 @@ impl RestoreForm {
             backup_visible: 0,
             backup_problem: None,
             backup_incomplete: false,
+            backup_unchecked: false,
             allow_incomplete: false,
             verify: true,
             keep_header: false,
@@ -761,6 +764,7 @@ impl RestoreForm {
         self.backup_visible = 0;
         self.backup_problem = None;
         self.backup_incomplete = false;
+        self.backup_unchecked = false;
         // another backup, another answer
         self.allow_incomplete = false;
         let path = self.backup_path.trim();
@@ -775,6 +779,7 @@ impl RestoreForm {
             } else {
                 self.backup_visible = visible_length_of(path);
                 self.backup_incomplete = backup::is_incomplete_backup(Path::new(path));
+                self.backup_unchecked = backup::read_checksum(Path::new(path)).is_none();
             }
         }
 
@@ -903,13 +908,19 @@ impl RestoreForm {
             Some(t) => t.disk.display(),
             None => "the drive you pick".into(),
         };
-        if self.keep_header() {
+        let mut text = if self.keep_header() {
             format!(
                 "Everything on {what} except its own security sector (the first 512 KB) will be overwritten with the backup. That can't be undone."
             )
         } else {
             format!("Everything on {what} will be overwritten with the backup. That can't be undone.")
+        };
+        if self.backup_unchecked {
+            text.push_str(
+                " There is no checksum beside the backup: it can't be checked for damage, nor told whether it was ever finished.",
+            );
         }
+        text
     }
 
     /// The backup is marked incomplete, so restoring it means writing zeros where data was.

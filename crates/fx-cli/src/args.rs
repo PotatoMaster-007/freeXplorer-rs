@@ -3,6 +3,11 @@ use std::collections::{HashMap, HashSet};
 use crate::CliError;
 
 /// Tiny argument parser: positional words, --name value, --flag, --name=value and a few -x shortcuts.
+///
+/// Only an option that takes a value can be given one: `--yes=false` is refused, because a flag
+/// is either there or not and it would otherwise count as there. A value can only be given once,
+/// so that which of two is meant is never guessed. A flag may be repeated, and `-o` adds up.
+///
 /// The positional words stay loose because "[partition] <path>" can't be told apart without
 /// looking at the drive.
 #[derive(Debug, Default)]
@@ -43,13 +48,17 @@ impl Args {
             }
             if let Some(body) = a.strip_prefix("--").filter(|b| !b.is_empty()) {
                 if let Some((name, value)) = body.split_once('=') {
-                    parsed.options.insert(name.to_lowercase(), Some(value.to_string()));
+                    let name = name.to_lowercase();
+                    if !takes_value.contains(name.as_str()) {
+                        return Err(CliError::Usage(format!("--{name} doesn't take a value")));
+                    }
+                    parsed.set_value(&name, value)?;
                 } else if takes_value.contains(body.to_lowercase().as_str()) {
                     i += 1;
                     let value = args
                         .get(i)
                         .ok_or_else(|| CliError::Usage(format!("--{body} needs a value")))?;
-                    parsed.options.insert(body.to_lowercase(), Some(value.clone()));
+                    parsed.set_value(&body.to_lowercase(), value)?;
                 } else {
                     parsed.options.insert(body.to_lowercase(), None);
                 }
@@ -77,6 +86,16 @@ impl Args {
             i += 1;
         }
         Ok(parsed)
+    }
+
+    fn set_value(&mut self, name: &str, value: &str) -> Result<(), CliError> {
+        // -o is the one that can be given over and over
+        if name == "o" {
+            self.add_to_list(name, value);
+        } else if self.options.insert(name.to_string(), Some(value.to_string())).is_some() {
+            return Err(CliError::Usage(format!("--{name} was given more than once")));
+        }
+        Ok(())
     }
 
     fn add_to_list(&mut self, name: &str, value: &str) {
@@ -125,7 +144,7 @@ mod tests {
     fn words_flags_and_values_are_told_apart() {
         let a = parse(
             &["disk:3", "--label", "My Drive", "--yes", "--size=8G", "extra"],
-            &["label"],
+            &["label", "size"],
         );
         assert_eq!(a.positional, ["disk:3", "extra"]);
         assert_eq!(a.get("label"), Some("My Drive"));
@@ -161,6 +180,42 @@ mod tests {
         assert_eq!(a.get("o"), Some("allow_other,noexec,default_permissions"));
         let items = vec!["-o".to_string()];
         assert!(Args::parse(&items, &[]).is_err());
+    }
+
+    fn refused(items: &[&str], with_values: &[&str]) -> String {
+        let items: Vec<String> = items.iter().map(|s| s.to_string()).collect();
+        Args::parse(&items, with_values).unwrap_err().to_string()
+    }
+
+    #[test]
+    fn a_flag_takes_no_value() {
+        for given in [
+            "--yes=false",
+            "--recursive=false",
+            "--dry-run=0",
+            "--force=",
+            "--YES=no",
+        ] {
+            assert!(
+                refused(&["x", given], &["label"]).contains("doesn't take a value"),
+                "{given}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_value_is_given_only_once() {
+        for items in [
+            &["--label", "A", "--label", "B"][..],
+            &["--label=A", "--label", "B"],
+            &["--label=A", "--Label=A"],
+        ] {
+            assert!(refused(items, &["label"]).contains("more than once"), "{items:?}");
+        }
+        // flags repeat harmlessly, and -o adds up however it is written
+        let a = parse(&["-rr", "--recursive", "-o", "a", "--o=b"], &["o"]);
+        assert!(a.has("recursive"));
+        assert_eq!(a.get("o"), Some("a,b"));
     }
 
     #[test]

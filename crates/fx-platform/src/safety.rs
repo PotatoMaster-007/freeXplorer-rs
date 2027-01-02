@@ -9,6 +9,7 @@ pub fn check_same_device(selected: &DiskInfo, current: &DiskInfo) -> Result<(), 
         && selected.path == current.path
         && selected.length == current.length
         && selected.sector_size == current.sector_size
+        && selected.physical_sector_size == current.physical_sector_size
         && selected.model.trim() == current.model.trim()
         && selected.serial.trim() == current.serial.trim()
         && selected.bus == current.bus
@@ -98,6 +99,19 @@ mod tests {
         let mut changed = original.clone();
         changed.serial = "new-serial".into();
         assert!(check_same_device(&original, &changed).is_err());
+
+        let others: [fn(&mut DiskInfo); 5] = [
+            |d| d.path.push('x'),
+            |d| d.sector_size = 4096,
+            |d| d.physical_sector_size = 4096,
+            |d| d.bus = "SATA".into(),
+            |d| d.removable = false,
+        ];
+        for change in others {
+            let mut changed = original.clone();
+            change(&mut changed);
+            assert!(check_same_device(&original, &changed).is_err(), "{changed:?}");
+        }
     }
 
     #[test]

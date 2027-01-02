@@ -38,8 +38,8 @@ pub fn label(args: &[String], ctx: &mut Context) -> Outcome {
         },
         Some(text) => {
             opts.announce(ctx, true);
-            session.volume.set_label(&text)?;
-            session.volume.flush()?;
+            let named = session.volume.set_label(&text);
+            session.volume.finish_writes(named)?;
             if text.is_empty() {
                 say!(ctx, "label removed from {}", session.partition.name());
             } else {

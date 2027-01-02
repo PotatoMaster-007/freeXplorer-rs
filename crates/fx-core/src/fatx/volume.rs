@@ -11,12 +11,31 @@ use crate::error::{Error, ErrorKind, Result};
 pub const MAX_ENTRIES_PER_DIRECTORY: usize = 0x1000;
 pub const MAX_FILE_SIZE: u64 = u32::MAX as u64;
 pub(super) const ENTRY_SIZE: usize = 64;
+/// How much files may grow by before the entries waiting for it are written without being asked
+/// to. It is what a power cut can cost a file that is still being copied.
+const PUBLISH_AFTER: u64 = 32 << 20;
 
 /// An open FATX partition.
 ///
-/// FAT edits are held in memory and flushed before the matching directory entry is
-/// written, so a crash can leave lost clusters behind (fsck finds those) but should
-/// never leave an entry pointing at a chain that isn't on disk.
+/// # What is on the drive, and when
+///
+/// A drive with a write cache may make writes permanent in any order until it is asked to flush.
+/// So wherever one write only makes sense once another is there, there is a flush between them:
+///
+/// - a file that grows has its contents and its table entries flushed before its directory entry
+///   says so, and the chain that was there is only led on into the new clusters after those are;
+/// - a new folder, or one that grows, has its cluster cleared and in the table before anything
+///   leads to it or goes in it;
+/// - clusters are only freed, or given out again, after the entry that named them is gone;
+/// - a moved entry is written in its new place before it is retired from the old one.
+///
+/// Because of the first one, the entry of a file that grows is not written at once but at the
+/// next `flush` or `flush_node`, or when enough is waiting. A power cut before that leaves the
+/// file with its old size and some leaked clusters, which fsck finds. This relies on the drive
+/// and whatever is between doing what a flush asks of them.
+///
+/// Nothing here is a transaction: a cut in the middle of a move can leave the entry in both
+/// places, and in the middle of replacing a file can leave the old one already gone.
 ///
 /// Everything takes `&mut self`. To share a volume between threads, put it in a mutex.
 pub struct FatxVolume {
@@ -32,6 +51,10 @@ pub struct FatxVolume {
     pub(super) entries_per_cluster: usize,
     pub(super) nodes: Vec<Node>,
     pub(super) dirty: HashSet<NodeId>,
+    /// The ones whose entry can't be written until what it would name is on the drive.
+    pub(super) unbarriered: HashSet<NodeId>,
+    /// How much files have grown by since the last barrier.
+    unbarriered_bytes: u64,
     pub(super) hint: u32,
     pub(super) free_clusters: u64,
     pub(super) free_known: bool,
@@ -142,6 +165,8 @@ impl FatxVolume {
             read_only_reason,
             nodes: vec![root],
             dirty: HashSet::new(),
+            unbarriered: HashSet::new(),
+            unbarriered_bytes: 0,
             hint: 1,
             free_known: false,
             root: NodeId(0),
@@ -224,15 +249,60 @@ impl FatxVolume {
         Ok(())
     }
 
+    /// Writes everything that is waiting and has the drive make it permanent. When this returns
+    /// without an error, what was done before the call is on the drive.
     pub fn flush(&mut self) -> Result<()> {
-        let pending: Vec<NodeId> = self.dirty.drain().collect();
-        for id in pending {
-            if !self.nodes[id.0].deleted {
-                self.write_entry(id)?;
-            }
-        }
+        self.publish()?;
         self.fat.flush()?;
         self.device.flush()?;
+        Ok(())
+    }
+
+    /// Saves what a change made, whether or not all of it went through, and says what didn't
+    /// work: the change, the saving, or both. Dropping a volume saves too but can't report
+    /// anything, so a change that matters ends here, with `flush` or with `close`.
+    pub fn finish_writes<T>(&mut self, done: Result<T>) -> Result<T> {
+        match (done, self.flush()) {
+            (done, Ok(())) => done,
+            (Ok(_), Err(saving)) => Err(saving),
+            (Err(failure), Err(saving)) => Err(Error::Invalid(format!(
+                "{failure}. What had been changed before that couldn't be saved either ({saving}), run fsck on the volume"
+            ))),
+        }
+    }
+
+    /// Makes what has been written so far permanent: file contents and table entries first, then
+    /// what links or frees chains. Directory entries written after this may rely on all of it.
+    pub(super) fn barrier(&mut self) -> Result<()> {
+        self.fat.flush()?;
+        self.device.flush()?;
+        self.unbarriered.clear();
+        self.unbarriered_bytes = 0;
+        Ok(())
+    }
+
+    /// Writes every directory entry that is waiting, each after what it names. They are not
+    /// flushed: `flush` does that. Call this before anything reads folders from the drive again.
+    pub(super) fn publish(&mut self) -> Result<()> {
+        if !self.unbarriered.is_empty() {
+            self.barrier()?;
+        }
+        // one that fails stays on the list, to be tried again
+        let pending: Vec<NodeId> = self.dirty.iter().copied().collect();
+        for id in pending {
+            self.write_entry(id)?;
+        }
+        Ok(())
+    }
+
+    /// Notes that a file has grown past what its entry on the drive says.
+    pub(super) fn defer_entry(&mut self, file: NodeId, grown: u64) -> Result<()> {
+        self.dirty.insert(file);
+        self.unbarriered.insert(file);
+        self.unbarriered_bytes = self.unbarriered_bytes.saturating_add(grown);
+        if self.unbarriered_bytes >= PUBLISH_AFTER {
+            self.publish()?;
+        }
         Ok(())
     }
 
@@ -247,9 +317,11 @@ impl FatxVolume {
         Ok(self.device.drop_cache()?)
     }
 
-    /// Writes just this node's directory entry if it has pending changes.
+    /// Hands this node's directory entry to the drive if it has pending changes, after what the
+    /// entry names. It is a write-back, not a durable one: the entry itself may still be in a
+    /// cache when this returns. Use `flush` when it has to be permanent, as for `fsync`.
     pub fn flush_node(&mut self, id: NodeId) -> Result<()> {
-        if self.dirty.remove(&id) && !self.nodes[id.0].deleted {
+        if self.dirty.contains(&id) {
             self.write_entry(id)?;
         }
         Ok(())
@@ -334,13 +406,13 @@ impl FatxVolume {
         Ok(())
     }
 
-    /// FATX's read-only attribute is separate from mounting the whole volume read-only.
-    /// Every content-changing operation uses this guard; set_attributes intentionally does not,
-    /// so a caller can remove the read-only bit again.
+    /// FATX's read-only attribute is separate from mounting the whole volume read-only, and is
+    /// reported as its own kind of error. Every content-changing operation uses this guard;
+    /// set_attributes intentionally does not, so a caller can remove the read-only bit again.
     pub(super) fn require_not_read_only(&self, id: NodeId) -> Result<()> {
         if self.nodes[id.0].attributes.contains(Attributes::READ_ONLY) {
             return Err(Error::fatx(
-                ErrorKind::ReadOnly,
+                ErrorKind::AttributeReadOnly,
                 format!("{} is marked read-only", self.path_of(id)),
             ));
         }

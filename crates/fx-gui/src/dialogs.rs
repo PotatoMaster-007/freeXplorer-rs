@@ -912,6 +912,11 @@ fn recover_window(ctx: &egui::Context, p: &Palette, form: &mut RecoverForm) -> R
     let mut action = RecoverAction::Stay;
     dialog(ctx, p, 720.0, |ui| {
         heading(ui, &form.heading());
+        muted(
+            ui,
+            p,
+            "This is worked out from what the deleted entries still say, the intact ones too. Save the files to this computer and open them before putting anything back on the drive.",
+        );
         for note in &form.info.found.notes {
             muted(ui, p, note);
         }

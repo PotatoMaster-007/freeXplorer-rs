@@ -116,6 +116,11 @@ impl Phase {
     }
 }
 
+/// A map is a line for every stretch of the drive that fared alike. These are far beyond what a
+/// rescue makes, and keep a file that isn't a map from filling the memory.
+const MAX_MAP_BYTES: u64 = 256 << 20;
+const MAX_MAP_BLOCKS: usize = 1 << 22;
+
 /// What has become of every part of the drive. The blocks follow each other without gaps from
 /// 0 to the size of the drive, and neighbours have different statuses.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -275,8 +280,12 @@ impl Map {
             Some("+") => Phase::Finished,
             _ => return Err(failed("the status line of the map isn't understood".into())),
         };
+        if status_line.len() > 3 {
+            return Err(failed("the status line of the map has more than it should".into()));
+        }
         let current_pos = number(status_line[0])?;
-        let pass = status_line.get(2).map(|w| number(w)).transpose()?.unwrap_or(1) as u32;
+        let pass = status_line.get(2).map(|w| number(w)).transpose()?.unwrap_or(1);
+        let pass = u32::try_from(pass).map_err(|_| failed(format!("the map says it is on pass {pass}")))?;
         let mut blocks: Vec<Block> = Vec::new();
         for line in lines {
             let words: Vec<&str> = line.split_whitespace().collect();
@@ -285,6 +294,9 @@ impl Map {
             };
             let status =
                 Status::from_mark(mark).ok_or_else(|| failed(format!("the map has an unknown status: {mark}")))?;
+            if blocks.len() >= MAX_MAP_BLOCKS {
+                return Err(failed("the map has more areas than any rescue makes".into()));
+            }
             let (pos, size) = (number(pos)?, number(size)?);
             let expected = blocks.last().map_or(0, Block::end);
             if pos != expected || size == 0 || pos.checked_add(size).is_none() {
@@ -297,8 +309,13 @@ impl Map {
                 _ => blocks.push(Block { pos, size, status }),
             }
         }
-        if blocks.is_empty() {
+        let Some(end) = blocks.last().map(Block::end) else {
             return Err(failed("the map has no blocks".into()));
+        };
+        if current_pos > end {
+            return Err(failed(format!(
+                "the map says it is at 0x{current_pos:X}, past the 0x{end:X} it covers"
+            )));
         }
         Ok(Map {
             blocks,
@@ -306,6 +323,17 @@ impl Map {
             phase,
             pass,
         })
+    }
+
+    /// Reads and parses the mapfile at `path`.
+    pub fn load(path: &Path) -> Result<Map> {
+        let mut text = String::new();
+        // limited while it is read, so a file that grows meanwhile is covered too
+        File::open(path)?.take(MAX_MAP_BYTES + 1).read_to_string(&mut text)?;
+        if text.len() as u64 > MAX_MAP_BYTES {
+            return Err(failed(format!("{} is too big to be a map", path.display())));
+        }
+        Map::parse(&text)
     }
 
     /// Writes the map next to itself and then puts it in place, so that there is always a whole
@@ -675,7 +703,7 @@ pub fn rescue(
     let report = backup::bad_sectors_path(image_path);
     let resumed = map_path.exists();
     let map = if resumed {
-        let map = Map::parse(&fs::read_to_string(map_path)?)?;
+        let map = Map::load(map_path)?;
         if map.size() != size {
             return Err(failed(format!(
                 "the map is for a drive of {} bytes and this one has {size}",
@@ -701,6 +729,11 @@ pub fn rescue(
         Map::new(size)
     };
 
+    // Said before anything is read or the image is made, so that there is never an unmarked part
+    // of an image. It is said in both places, so that losing the report doesn't unmark it.
+    backup::write_checksum(&checksum, &backup::incomplete_mark())?;
+    fs::write(&report, report_text(None))?;
+
     let mut file = OpenOptions::new()
         .read(true)
         .write(true)
@@ -714,11 +747,6 @@ pub fn rescue(
     }
     if file.metadata()?.len() != size {
         file.set_len(size)?;
-    }
-    // said before anything is read, so that there is never an unmarked part of an image
-    fs::write(&report, report_text(None))?;
-    if checksum.exists() {
-        fs::remove_file(&checksum)?;
     }
 
     let mut job = Rescue {
@@ -751,10 +779,12 @@ pub fn rescue(
         .unwrap_or_default();
     let mut sums = format!("{sha256}  {name}\n");
     if bad > 0 {
-        sums.push_str("# FREEEXPLORER INCOMPLETE BACKUP\n");
+        sums.push_str(&backup::incomplete_mark());
         fs::write(&report, report_text(Some(&job.map)))?;
     }
-    fs::write(&checksum, sums)?;
+    // the image before the file that says it is whole
+    job.image.sync_all()?;
+    backup::write_checksum(&checksum, &sums)?;
     if bad == 0 {
         fs::remove_file(&report)?;
     }
@@ -976,7 +1006,9 @@ mod tests {
         assert!(matches!(err, Error::Cancelled), "{err}");
         let so_far = read_map(&at).total(Status::Finished);
         assert!(so_far > 0 && so_far < SIZE as u64);
-        // half an image must never pass for a backup
+        // half an image must never pass for a backup, even once the report has been tidied away
+        assert!(backup::is_incomplete_backup(&at.image));
+        fs::remove_file(backup::bad_sectors_path(&at.image)).unwrap();
         assert!(backup::is_incomplete_backup(&at.image));
 
         source.trouble().reads.clear();
@@ -1053,6 +1085,12 @@ mod tests {
         assert_eq!(map.size(), 0x120000);
         assert_eq!(map.total(Status::Bad), 0x200);
         assert!(Map::parse("0 ? 1\n0x0 0x10 +\n0x20 0x10 +\n").is_err());
+        // what is said about the progress has to make sense as well
+        assert!(Map::parse("0x10 ? 1\n0x0 0x10 +\n").is_ok(), "at the very end");
+        for status in ["0x11 ? 1", "0 ? 4294967296", "0 ? 1 2", "0 ?x", "0", "x ? 1"] {
+            assert!(Map::parse(&format!("{status}\n0x0 0x10 +\n")).is_err(), "{status}");
+        }
+        assert!(Map::parse("0 ? 1\n0x0 0xFFFFFFFFFFFFFFFF +\n0xFFFFFFFFFFFFFFFF 2 -\n").is_err());
     }
 
     #[test]

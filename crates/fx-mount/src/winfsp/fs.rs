@@ -45,6 +45,7 @@ const STATUS_OBJECT_PATH_NOT_FOUND: i32 = 0xC000_003Au32 as i32;
 const STATUS_DISK_FULL: i32 = 0xC000_007Fu32 as i32;
 const STATUS_FILE_IS_A_DIRECTORY: i32 = 0xC000_00BAu32 as i32;
 const STATUS_MEDIA_WRITE_PROTECTED: i32 = 0xC000_00A2u32 as i32;
+const STATUS_INVALID_DEVICE_REQUEST: i32 = 0xC000_0010u32 as i32;
 const STATUS_UNEXPECTED_IO_ERROR: i32 = 0xC000_00E9u32 as i32;
 const STATUS_DIRECTORY_NOT_EMPTY: i32 = 0xC000_0101u32 as i32;
 const STATUS_FILE_CORRUPT_ERROR: i32 = 0xC000_0102u32 as i32;
@@ -73,6 +74,7 @@ fn status_of(err: &Error) -> i32 {
             ErrorKind::DiskFull => STATUS_DISK_FULL,
             ErrorKind::FileTooLarge => STATUS_FILE_TOO_LARGE,
             ErrorKind::ReadOnly => STATUS_MEDIA_WRITE_PROTECTED,
+            ErrorKind::AttributeReadOnly => STATUS_ACCESS_DENIED,
             ErrorKind::Corrupt => STATUS_FILE_CORRUPT_ERROR,
             _ => STATUS_INVALID_PARAMETER,
         },
@@ -405,15 +407,13 @@ impl FileSystemContext for FatxFs {
         if self.read_only {
             return Ok(());
         }
+        // FlushFileBuffers: whatever it is asked of, everything has to be permanent afterwards
         let mut vol = self.lock();
-        match context {
-            None => vol.flush().map_err(fail),
-            Some(open) => {
-                vol.flush_node(open.node).map_err(fail)?;
-                self.describe(file_info, &vol.info(open.node));
-                Ok(())
-            }
+        vol.flush().map_err(fail)?;
+        if let Some(open) = context {
+            self.describe(file_info, &vol.info(open.node));
         }
+        Ok(())
     }
 
     fn get_file_info(&self, context: &Open, file_info: &mut FileInfo) -> Result<()> {
@@ -426,14 +426,14 @@ impl FileSystemContext for FatxFs {
         self.copy_security(security_descriptor)
     }
 
-    // accepted and ignored, there's nowhere to keep it
+    // FATX has nowhere to keep it, so it is refused: saying yes would be saying it was stored
     fn set_security(
         &self,
         _context: &Open,
         _security_information: u32,
         _descriptor: ModificationDescriptor,
     ) -> Result<()> {
-        Ok(())
+        Err(status(STATUS_INVALID_DEVICE_REQUEST))
     }
 
     fn set_basic_info(
@@ -604,6 +604,9 @@ impl FileSystemContext for FatxFs {
                     self.add_entry(&lock, "..", &parent)?;
                 }
                 for child in vol.children(context.node).map_err(fail)? {
+                    if !crate::listable(&child.name) {
+                        continue;
+                    }
                     self.add_entry(&lock, &child.name, &child)?;
                 }
             }

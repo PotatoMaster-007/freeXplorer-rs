@@ -22,7 +22,11 @@ const SHARE_ALL: u32 = 7;
 const IOCTL_DISK_GET_DRIVE_GEOMETRY_EX: u32 = 0x0007_00A0;
 const IOCTL_STORAGE_QUERY_PROPERTY: u32 = 0x002D_1400;
 const IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS: u32 = 0x0056_0000;
-const MAX_DISKS: u32 = 32;
+/// Disk numbers have gaps and there is no call that lists them, so this many are asked for. A
+/// number with nothing behind it is answered at once.
+const MAX_DISKS: u32 = 256;
+/// STORAGE_PROPERTY_QUERY for StorageAccessAlignmentProperty.
+const ALIGNMENT_QUERY: [u8; 12] = [6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
 fn physical_path(number: u32) -> String {
     format!(r"\\.\PhysicalDrive{number}")
@@ -186,13 +190,17 @@ pub fn list_disks() -> Vec<DiskInfo> {
             bus = bus_name(u32_at(&d, 28));
         }
 
+        // STORAGE_ACCESS_ALIGNMENT_DESCRIPTOR, BytesPerPhysicalSector. Not every adapter says.
+        let physical_sector_size = ioctl(&handle, IOCTL_STORAGE_QUERY_PROPERTY, &ALIGNMENT_QUERY, 28)
+            .filter(|d| d.len() >= 24)
+            .map_or(0, |d| u32_at(&d, 20));
+
         disks.push(DiskInfo {
             id: number.to_string(),
             path,
             length: u64_at(&geometry, 24),
             sector_size: u32_at(&geometry, 20),
-            // the geometry only says the logical sector
-            physical_sector_size: 0,
+            physical_sector_size,
             model,
             serial,
             bus: bus.to_string(),
@@ -205,27 +213,21 @@ pub fn list_disks() -> Vec<DiskInfo> {
 }
 
 pub fn open_disk(disk: &DiskInfo, writable: bool, allow_pc_disk: bool) -> io::Result<Device> {
-    // A list on screen can be old, and disk numbers get reshuffled when something is plugged in or
-    // pulled out. Re-query identity and geometry immediately before opening the device.
-    let now = list_disks().into_iter().find(|d| d.id == disk.id).ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::NotFound,
-            format!("Disk {} isn't connected any more.", disk.id),
+    // the listing only asks questions, which Windows answers while the disk is held alone
+    crate::open_checked(disk, writable, allow_pc_disk, &list_disks, &|_| Ok(()), &|now| {
+        open_raw(
+            &now.path,
+            &format!("disk {}", now.id),
+            now.length,
+            now.sector_size,
+            writable,
+            |options| {
+                // An exclusive write handle prevents simultaneous access while the FAT is being
+                // changed. Read-only handles may coexist with other readers.
+                options.share_mode(if writable { 0 } else { SHARE_ALL });
+            },
         )
-    })?;
-    crate::validate_open(disk, &now, writable, allow_pc_disk)?;
-    open_raw(
-        &now.path,
-        &format!("disk {}", now.id),
-        now.length,
-        now.sector_size,
-        writable,
-        |options| {
-            // An exclusive write handle prevents simultaneous access while the FAT is being
-            // changed. Read-only handles may coexist with other readers.
-            options.share_mode(if writable { 0 } else { SHARE_ALL });
-        },
-    )
+    })
 }
 
 pub fn is_elevated() -> bool {

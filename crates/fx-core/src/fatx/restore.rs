@@ -99,6 +99,12 @@ impl FatxVolume {
         mut progress: impl FnMut(usize, usize),
     ) -> Result<Restored> {
         self.require_writable()?;
+        if found.origin != self.origin() {
+            return Err(Error::fatx(
+                ErrorKind::InvalidOperation,
+                "this list of deleted files was made from another volume, look for them again on this one",
+            ));
+        }
         self.flush()?;
         let analysis = self.analyse(&mut |_| {})?;
         if analysis.report.errors() > 0 {
@@ -243,6 +249,8 @@ impl FatxVolume {
         let mut node = self.parse_entry(&entry.raw, name_length_of(&entry.raw));
         node.first_cluster = clusters.first().copied().unwrap_or(0);
         let id = self.alloc(node);
+        // the chain, and what a folder was tidied to, before the entry that brings them back
+        self.barrier()?;
         self.attach(parent, id, slot)?;
 
         for c in clusters {
@@ -256,7 +264,7 @@ impl FatxVolume {
     fn folder_as_it_would_be(&self, cluster: u32) -> Result<Option<bool>> {
         let mut buffer = vec![0u8; self.geometry.cluster_size as usize];
         self.device
-            .read_at(self.geometry.cluster_offset(cluster), &mut buffer)?;
+            .read_at(self.geometry.cluster_offset(cluster)?, &mut buffer)?;
         for raw in buffer.as_chunks::<ENTRY_SIZE>().0.iter() {
             if raw[0] == 0 || raw[0] == 0xFF {
                 return Ok(Some(false));
@@ -283,7 +291,7 @@ impl FatxVolume {
     /// clusters can turn up in it, now or when something is added to it.
     fn tidy_folder(&mut self, cluster: u32) -> Result<()> {
         let mut buffer = vec![0u8; self.geometry.cluster_size as usize];
-        let offset = self.geometry.cluster_offset(cluster);
+        let offset = self.geometry.cluster_offset(cluster)?;
         self.device.read_at(offset, &mut buffer)?;
         for raw in buffer.as_chunks_mut::<ENTRY_SIZE>().0.iter_mut() {
             let length = name_length_of(raw);

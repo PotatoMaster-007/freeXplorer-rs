@@ -19,12 +19,31 @@ pub trait BlockDevice: Send + Sync {
     fn can_write(&self) -> bool;
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<()>;
     fn write_at(&self, offset: u64, data: &[u8]) -> io::Result<()>;
+    /// Makes what was written permanent: when it returns `Ok`, everything written through this
+    /// device before the call is on the medium, as far as the system and the hardware below keep
+    /// their word. Writes made between two calls may get there in any order, and `FatxVolume`
+    /// relies on nothing more than that.
+    ///
+    /// What each implementation does:
+    ///
+    /// - `FileDevice`, an image: `sync_data` on the file, nothing when it is only read.
+    /// - a raw disk (`fx_platform`, under `SectorAligned`): `sync_all` on the disk handle.
+    /// - `SliceDevice` and `SectorAligned`: hands it to what is underneath.
+    /// - `UsbDataDevice`: `sync_data` on the data files of the drive.
+    /// - `OverlayDevice`, a changes file: puts rewritten blocks in place by way of a journal and
+    ///   syncs the changes file. The drive underneath is never written.
+    /// - read-only views of a drive and `MemoryDevice`: there is nothing to do.
     fn flush(&self) -> io::Result<()>;
 
     /// Asks the operating system to forget what it remembers of this device, so that what is read
     /// next comes from the drive itself and not from memory. Call `flush` first: only data that
     /// has reached the drive can be forgotten. `Ok(true)` means the system was asked, `Ok(false)`
     /// that it can't be done here, in which case a read back may still be answered from memory.
+    ///
+    /// Only Linux can be asked (`posix_fadvise`), for images, raw disks, USB data files and
+    /// changes files; the slices and sector wrappers hand it down. `MemoryDevice` has no cache and
+    /// answers `true`. Elsewhere, and for what doesn't implement it, the answer is `false`. It
+    /// says nothing about the cache inside the drive itself.
     fn drop_cache(&self) -> io::Result<bool> {
         Ok(false)
     }

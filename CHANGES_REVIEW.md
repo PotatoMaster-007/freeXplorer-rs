@@ -4,6 +4,21 @@
 
 This fork's next release candidate is **1.0.0-rc.4**. Tags already published must remain unchanged; this revision therefore uses a new candidate number. This copy includes source-code fixes and improvements. It does not certify the program for every physical drive: no Xbox 360 disk was tested as part of this review. The project reports that, on Linux with Rust 1.100, `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --workspace` all passed. Rust 1.95 is the declared minimum because egui 0.37 requires it.
 
+## External audit: P0, P1 and P2 items (January 2, 2027)
+
+Each item, what was done differently and why, is in the audit task list. The version stays `1.0.0-rc.4`. Nothing was tried on a real drive; Windows and macOS were not run.
+
+- **Order of writes.** The volume asks the drive to empty its cache between writes that depend on each other. The entry of a file that grows is written at the next `flush`, when it is closed or every 32 MiB. `fsync` on a mount now really syncs.
+- **Incomplete images.** `backup` and `rescue` mark the image as incomplete before writing it and the final checksum replaces the mark atomically. Before, an interrupted backup was left at full size with nothing to say so.
+- **Copying out.** Temporary file then rename; links are not followed; names from the drive can't leave the folder.
+- **CLI.** A flag takes no value any more (`--yes=false` counted as `--yes`), options with values can't repeat, and `rm` has `--dry-run`.
+- **Physical disks.** All three platforms check the disk before and after opening it, and the Linux helper uses the same check.
+- **`.fxdiff`.** What is rewritten goes through a journal (`.fxdiff.journal`) before the record changes.
+- **Repair and recovery.** Problems past 5000 are now reached; an interrupted restore can be finished with `--uncertain`.
+- **Mounting.** A permission error (not a read-only one) for files with the attribute; WinFsp no longer claims to have saved permissions; impossible names no longer stop a folder from listing.
+
+Changes in behaviour worth knowing: copying many small files is slower; `rm` and truncating write the FAT at the next `flush`; commands that accepted `--flag=value` now fail.
+
 ## Changes in 1.0.0-rc.4 (December 29, 2026)
 
 - **Bad Storage:** a drive formatted for Bad Storage (`BSTORAGE` marker at content + 0x858, root cluster 0) is now read over
